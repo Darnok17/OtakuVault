@@ -759,13 +759,13 @@ a.nt-title:hover{color:var(--acc-3);}
 .ow-canvas{position:absolute!important;inset:0;touch-action:none;}
 /* Matrix: the code rain (ThemeFx, fixed behind the page) shows through the web, as on every other page. */
 [data-theme="matrix"]:not([data-fx="off"]) .ow-world{background:transparent;}
+[data-theme="matrix"]:not([data-fx="off"]) .ow-world[data-text]{background:var(--bg);} /* text reads on a calm page */
 .ow-loading{position:absolute;inset:0;display:grid;place-items:center;}
 .ow-loading-orb{
   width:64px;height:64px;border-radius:50%;border:1px solid var(--acc-3);
   box-shadow:0 0 40px rgb(from var(--acc-3) r g b / .35);animation:owPulse 1.6s ease-in-out infinite;
 }
 @keyframes owPulse{50%{transform:scale(.8);opacity:.5;}}
-.ow-fallback{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:1rem;padding:2rem;text-align:center;color:var(--fg-dim);}
 
 /* Labels: one DOM layer over the canvas, pinned to 3D anchors each frame (WorldScene LabelLayer),
    so they use the theme's own fonts. Kanji fall back to Noto Sans JP. */
@@ -884,6 +884,33 @@ a.nt-title:hover{color:var(--acc-3);}
 .ow-a11y button{all:unset;cursor:pointer;display:block;padding:.3rem .6rem;font-size:.8rem;color:var(--fg);background:var(--surface-elevated);border:1px solid var(--border);border-radius:calc(6px * var(--r-k));}
 .ow-a11y button:focus-visible{outline:2px solid var(--acc-3);outline-offset:1px;}
 .ow-a11y:not(:focus-within){clip-path:inset(50%);width:1px;height:1px;overflow:hidden;}
+/* A character's or person's own details on their card (entity fetch). */
+.ow-entity{display:flex;flex-direction:column;gap:.5rem;}
+.ow-entity-native{font-family:var(--font-body),var(--font-noto-jp),sans-serif;}
+.ow-facts{display:grid;grid-template-columns:auto 1fr;gap:.15rem .75rem;margin:0;font-size:.8rem;}
+.ow-facts > div{display:contents;}
+.ow-facts dt{color:var(--fg-dim);}
+.ow-facts dd{margin:0;color:var(--fg);}
+.ow-entity-desc{overflow:visible;}
+.ow-spoiler{font:inherit;font-size:.75rem;padding:0 .4rem;margin:0 .15rem;border:1px dashed var(--border-strong);border-radius:calc(4px * var(--r-k));background:var(--surface-overlay);color:var(--fg-dim);cursor:pointer;}
+.ow-spoiler:focus-visible{outline:2px solid var(--acc-3);outline-offset:1px;}
+.ow-spoiler.is-open{all:unset;color:var(--fg);}
+/* The outline: the whole world as text. Hidden for screen readers until the text view opens it. */
+.ow-outline:not([data-open]){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
+.ow-outline[data-open]{position:absolute;inset:calc(var(--ow-top,8rem) + 10px) 0 0 0;z-index:10;overflow:auto;padding:.75rem 1.5rem 3rem;
+  mask-image:linear-gradient(transparent,#000 .75rem);}
+.ow-outline-note{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1rem;margin-bottom:1rem;color:var(--fg-dim);}
+.ow-outline-note p{margin:0;}
+.ow-world:has(.ow-panel) .ow-outline[data-open]{padding-right:calc(330px + 2.75rem);}
+.ow-outline-inner{max-width:46rem;font-family:var(--font-body),var(--font-noto-jp),sans-serif;font-size:.9rem;line-height:1.55;color:var(--fg);}
+.ow-outline-title{margin:0;font-family:var(--font-display);font-weight:var(--display-weight);text-transform:var(--display-case);font-size:calc(1.6rem * var(--display-scale));}
+.ow-outline-hub{margin-top:1.5rem;}
+.ow-outline-hub h3{margin:0 0 .4rem;font-family:var(--font-display);font-weight:var(--display-weight);text-transform:var(--display-case);font-size:calc(1.1rem * var(--display-scale));color:var(--fg-bright);}
+.ow-outline ul{margin:0;padding-left:1.1rem;display:flex;flex-direction:column;gap:.2rem;}
+.ow-outline p{margin:0 0 .6rem;}
+.ow-outline a{color:var(--acc-3);}
+.ow-outline a[aria-current]{color:var(--fg-bright);font-weight:600;}
+.ow-outline-sub{color:var(--fg-dim);}
 
 .td-world-link{margin:.2rem 0 1.2rem;}
 
@@ -930,6 +957,8 @@ a.nt-title:hover{color:var(--acc-3);}
   .ow-card-img{height:110px;}
   .ow-card-person .ow-card-img{display:none;} /* the person is the disc at the web's centre; phones need the room */
   .ow-hint{display:none;}
+  .ow-outline[data-open]{padding:.75rem 1rem 6rem;}
+  .ow-world:has(.ow-panel) .ow-outline[data-open]{padding-right:1rem;padding-bottom:12rem;}
 }
 @keyframes owFade{from{opacity:0;}}
 @keyframes owDrop{from{opacity:0;transform:translateY(-6px);}}

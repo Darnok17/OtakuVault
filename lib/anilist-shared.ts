@@ -71,6 +71,8 @@ export type AddResult =
 export const TITLE_ROUTES: Record<EntryType, string> = { anime: "anime", manga: "manga", webtoon: "webtoons", novel: "novels" };
 
 export const titleHref = (type: EntryType, anilistId: number) => `/${TITLE_ROUTES[type]}/${anilistId}`;
+// The title's 3D world, a route of its own under the title page.
+export const worldHref = (type: EntryType, anilistId: number) => `${titleHref(type, anilistId)}/world`;
 
 export type FuzzyDate = { year: number | null; month: number | null; day: number | null };
 
@@ -93,6 +95,27 @@ export type PersonWork = {
 export type PersonRole = PersonWork & { character: { id: number; name: string; image: string | null; role: string | null } };
 export type PersonCredit = PersonWork & { role: string | null };
 export type PersonWorks = { id: number; name: string; image: string | null; roles: PersonRole[]; credits: PersonCredit[] };
+
+// A character's or staff member's own details, for the title world's focus card. Fetched on
+// demand (lib/catalog/live.ts getEntityDetails) when a node is opened. Public catalogue data:
+// cacheable, and never carries anyone's list marks.
+export type EntityKind = "character" | "staff";
+export type DescSegment = { text: string; spoiler: boolean };
+export type EntityFact = { label: string; value: string };
+export type EntityDetails = {
+  kind: EntityKind;
+  id: number;
+  name: string;
+  native: string | null;
+  alternative: string[];
+  image: string | null;
+  // Paragraphs of segments; a spoiler segment is hidden until revealed.
+  description: DescSegment[][];
+  facts: EntityFact[]; // age, birthday, occupation…, from AniList's fields and the description's own "__Height:__ 160 cm" lines
+  favourites: number | null;
+  // A character's other appearances (most popular first), for "also appears in".
+  appearsIn: { anilistId: number; entryType: EntryType; title: string; format: string | null }[];
+};
 
 // Everything a detail page shows, assembled from a titles row and its extras. Normalized so lists
 // are always arrays and absent values are null. Bump DETAILS_VERSION when the extras' shape changes.
@@ -201,6 +224,55 @@ export function descriptionParagraphs(raw: string | null): string[] {
     .split(/\n\s*\n/)
     .map((p) => p.replace(/\s+/g, " ").trim())
     .filter(Boolean);
+}
+
+// A character's or staff member's description: AniList writes them in markdown, with
+// "__Label:__ value" fact lines up top and ~!spoiler!~ blocks that may span paragraphs. Returns the
+// prose as paragraphs of segments (spoilers kept, flagged) and the fact lines pulled out of it.
+// Fact lines inside a spoiler stay in the prose, hidden with it.
+const FACT_LINE = /^\s*(?:__|\*\*)\s*([^_*:\n]{1,40}?)\s*:?\s*(?:__|\*\*)\s*:?\s*(.+?)\s*$/;
+export function entityDescription(raw: string | null): { paragraphs: DescSegment[][]; facts: EntityFact[] } {
+  if (!raw) return { paragraphs: [], facts: [] };
+  const text = raw
+    .replace(/\r/g, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n))
+    .replace(/&(\w+);/g, (m, name) => ENTITIES[name] ?? m)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"); // [link](url) → link
+  const facts: EntityFact[] = [];
+  const paragraphs: DescSegment[][] = [[]];
+  const push = (t: string, spoiler: boolean) => {
+    const para = paragraphs[paragraphs.length - 1];
+    const clean = t.replace(/__|\*\*/g, "").replace(/(^|\s)_([^_\n]+)_(?=\s|$|[.,;:!?])/g, "$1$2").replace(/\s+/g, " ");
+    if (!clean.trim()) return;
+    const last = para[para.length - 1];
+    if (last && last.spoiler === spoiler) last.text += clean;
+    else para.push({ text: clean, spoiler });
+  };
+  let spoiler = false;
+  for (const chunk of text.split(/(~!|!~)/)) {
+    if (chunk === "~!") { spoiler = true; continue; }
+    if (chunk === "!~") { spoiler = false; continue; }
+    chunk.split(/(\n\s*\n)/).forEach((piece) => {
+      if (/^\n\s*\n$/.test(piece)) {
+        if (paragraphs[paragraphs.length - 1].length) paragraphs.push([]);
+        return;
+      }
+      const lines = piece.split("\n").filter((line) => {
+        const m = spoiler ? null : line.match(FACT_LINE);
+        if (!m) return true;
+        facts.push({ label: m[1].trim(), value: m[2].replace(/__|\*\*/g, "").trim() });
+        return false;
+      });
+      push(lines.join(" "), spoiler);
+    });
+  }
+  const out = paragraphs
+    .map((p) => p.map((s, i) => ({ ...s, text: i === 0 ? s.text.trimStart() : s.text })).map((s, i, a) => ({ ...s, text: i === a.length - 1 ? s.text.trimEnd() : s.text })))
+    .filter((p) => p.some((s) => s.text.trim()));
+  return { paragraphs: out, facts };
 }
 
 /* ---------- Seasons ---------- */

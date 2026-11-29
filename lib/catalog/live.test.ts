@@ -87,3 +87,19 @@ describe("catalog, anilist mode", () => {
     assert.equal((await getTitleById(7)).studios?.[0], "S");
   });
 });
+
+it("entity details: AniList's own fields win over the description's fact lines", async () => {
+  const { normalizeEntity } = await import("./live");
+  const e = normalizeEntity("character", {
+    id: 1, name: { full: "Frieren", native: "フリーレン", alternative: ["", null, "Frieren the Slayer"] }, image: { large: "x.jpg" },
+    description: "__Age:__ over 1000\n__Race:__ Elf\n\nAn elf mage.", gender: "Female", age: "1000+", bloodType: null, favourites: 9,
+    dateOfBirth: { year: null, month: 3, day: 4 },
+    media: { nodes: [{ id: 5, type: "MANGA", format: "MANGA", countryOfOrigin: "JP", isAdult: false, title: { romaji: "Sousou no Frieren", english: null, native: null } }, null] },
+  });
+  assert.deepEqual(e.facts, [
+    { label: "Gender", value: "Female" }, { label: "Age", value: "1000+" }, { label: "Birthday", value: "Mar 4" }, { label: "Race", value: "Elf" },
+  ]);
+  assert.deepEqual(e.alternative, ["Frieren the Slayer"]);
+  assert.deepEqual(e.description, [[{ text: "An elf mage.", spoiler: false }]]);
+  assert.deepEqual(e.appearsIn, [{ anilistId: 5, entryType: "manga", title: "Sousou no Frieren", format: "MANGA" }]);
+});

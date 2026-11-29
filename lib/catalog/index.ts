@@ -1,6 +1,6 @@
 import { cache } from "react";
 import type { EntryType } from "@/lib/types";
-import type { BrowseFilters, DetailsResult, PersonWorks, Season, Title, TitlePage } from "@/lib/anilist-shared";
+import type { BrowseFilters, DetailsResult, EntityDetails, EntityKind, PersonWorks, Season, Title, TitlePage } from "@/lib/anilist-shared";
 import * as live from "./live";
 import * as reads from "./reads";
 
@@ -70,6 +70,12 @@ export const getTitleDetails = cache((anilistId: number, type: EntryType): Promi
 // part of the catalog tables, so both modes ask AniList through the live layer and its cache.
 export function getPersonWorks(personId: number): Promise<PersonWorks | null> {
   return live.getPersonWorks(personId);
+}
+
+// A character's or staff member's own details (the title world's focus card). Not catalog data
+// either: both modes ask AniList through the live layer and its cache.
+export function getEntityDetails(kind: EntityKind, id: number): Promise<EntityDetails | null> {
+  return live.getEntityDetails(kind, id);
 }
 
 export function getRecommendations(sourceIds: number[]): Promise<Title[]> {

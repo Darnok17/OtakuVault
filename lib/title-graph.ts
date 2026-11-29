@@ -1,6 +1,6 @@
 import {
   SEASON_INFO, descriptionParagraphs, titleHref, uniqueBy,
-  type FuzzyDate, type PersonWorks, type TitleCharacter, type TitleDetails, type TitleVoiceActor,
+  type EntityKind, type FuzzyDate, type PersonWorks, type TitleCharacter, type TitleDetails, type TitleVoiceActor,
 } from "@/lib/anilist-shared";
 import type { EntryType } from "@/lib/types";
 
@@ -328,6 +328,18 @@ export function personIdOf(hub: HubId, nodeId: string): number | null {
   if (!prefix || !nodeId.startsWith(prefix)) return null;
   const n = Number(nodeId.slice(prefix.length));
   return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+// The character or staff member behind a node, whose own details (description, birthday…) the
+// focus card can fetch: characters ("char:1", a cast web's "cast:char:1", a role in a voice
+// actor's web "pw:<show>:1"), voice actors ("va:1") and staff ("staff:1"). Titles, facts and links
+// have none.
+export function entityOf(nodeId: string): { kind: EntityKind; id: number } | null {
+  const m = nodeId.match(/^(?:(?:cast:)?char:|pw:\d+:)(\d+)$/) ?? null;
+  const p = m ? null : nodeId.match(/^(?:va|staff):(\d+)$/);
+  const id = Number((m ?? p)?.[1]);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  return { kind: m ? "character" : "staff", id };
 }
 
 const MAX_PERSON_WORKS = 30;

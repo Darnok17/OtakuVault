@@ -91,7 +91,7 @@ same for manga/webtoons/novels.
 app/_components/world/
   engine/                         theme-agnostic, always loaded with the world route
     WorldShell.tsx                the root: providers, URL state, experience loader, overlays
-    location.ts                   pure: parse/serialize the location, step back, crumbs (unit-tested)
+    (lib/world-location.ts)       pure: resolve/serialize the location, step back (unit-tested; in lib/ so `pnpm test` runs it)
     use-location.ts               pushState/popstate binding (from TitleWorld today)
     entities.ts                   on-demand entity details (characters, staff) + person webs (from world-store)
     marks.ts                      page marks + live ENTRY_SAVED marks merge (from TitleWorld)

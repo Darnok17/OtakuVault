@@ -6,11 +6,11 @@ import { auth } from "@/lib/auth";
 import { db, entries, entryStatus } from "@/lib/db";
 import { findCollectionEntry, listMarks, toEntry } from "@/lib/entries-db";
 import {
-  browseTitles, getPersonWorks, getRecommendations, getSeasonalLineup, getTitleById, getTitleDetails, getTrendingNow, getTypeCounts, searchTitles,
+  browseTitles, getEntityDetails, getPersonWorks, getRecommendations, getSeasonalLineup, getTitleById, getTitleDetails, getTrendingNow, getTypeCounts, searchTitles,
 } from "@/lib/catalog";
 import {
   DEFAULT_FILTERS, ENTRY_TYPES, entryLengthFor,
-  type AddResult, type BrowseFilters, type PersonWorks, type BrowseSort, type BrowseStatus, type DetailsResult, type Season, type Title, type TitlePage,
+  type AddResult, type BrowseFilters, type EntityDetails, type EntityKind, type PersonWorks, type BrowseSort, type BrowseStatus, type DetailsResult, type Season, type Title, type TitlePage,
 } from "@/lib/anilist-shared";
 import type { EntryStatus, EntryType, ListMark } from "@/lib/types";
 
@@ -80,6 +80,13 @@ export async function getPersonWorksAction(personId: number): Promise<{ person: 
   if (!person || !userId) return { person, marks: null };
   const works = [...person.roles, ...person.credits];
   return { person, marks: await listMarks(userId, works.map((w) => ({ anilistId: w.anilistId, type: w.entryType, names: [w.title] }))) };
+}
+
+// The title world's focus card: a character's or staff member's own details. Public catalogue
+// data, cached; it never carries list marks.
+export async function getEntityAction(kind: EntityKind, id: number): Promise<EntityDetails | null> {
+  if (kind !== "character" && kind !== "staff") throw new Error("Invalid kind");
+  return getEntityDetails(kind, posInt(id, "id", 10_000_000));
 }
 
 export async function browseTitlesAction(filters: BrowseFilters, page = 1): Promise<TitlePage> {

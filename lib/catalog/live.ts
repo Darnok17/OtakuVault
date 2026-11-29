@@ -1,7 +1,7 @@
 import type { EntryType } from "@/lib/types";
 import {
-  DEFAULT_FILTERS, DETAILS_VERSION, ENTRY_TYPES, TAG_GENRES,
-  type BrowseFilters, type DetailsResult, type FuzzyDate, type MediaKind, type PersonCredit, type PersonRole, type PersonWork, type PersonWorks, type Season, type Title, type TitleDetails, type TitlePage,
+  DEFAULT_FILTERS, DETAILS_VERSION, ENTRY_TYPES, TAG_GENRES, entityDescription,
+  type BrowseFilters, type DetailsResult, type EntityDetails, type EntityKind, type FuzzyDate, type MediaKind, type PersonCredit, type PersonRole, type PersonWork, type PersonWorks, type Season, type Title, type TitleDetails, type TitlePage,
 } from "@/lib/anilist-shared";
 import { typeVars } from "./sources/anilist";
 import { cached } from "./edge-cache";
@@ -513,6 +513,86 @@ export async function getPersonWorks(personId: number): Promise<PersonWorks | nu
     try {
       const { Staff } = await gql<{ Staff: RawStaffWorks | null }>(PERSON_QUERY, { id: personId, perPage: 50 });
       return Staff ? normalizePerson(Staff) : null;
+    } catch (err) {
+      if (err instanceof AniListNotFound) return null;
+      throw err;
+    }
+  });
+}
+
+/* ---------- Characters and staff (the title world's focus card) ---------- */
+
+const ENTITY_NAME = `name { full native alternative }`;
+const CHARACTER_QUERY = `
+  query ($id: Int) {
+    Character(id: $id) {
+      id ${ENTITY_NAME} image { large } description gender age bloodType favourites
+      dateOfBirth { year month day }
+      media(page: 1, perPage: 8, sort: POPULARITY_DESC) { nodes { id type format countryOfOrigin isAdult title { romaji english } } }
+    }
+  }`;
+const STAFF_QUERY = `
+  query ($id: Int) {
+    Staff(id: $id) {
+      id ${ENTITY_NAME} image { large } description gender age bloodType favourites
+      primaryOccupations yearsActive homeTown languageV2
+      dateOfBirth { year month day } dateOfDeath { year month day }
+    }
+  }`;
+
+type RawDate = { year: number | null; month: number | null; day: number | null } | null;
+type RawEntity = {
+  id: number; name: { full: string | null; native: string | null; alternative: (string | null)[] | null } | null;
+  image: { large: string | null } | null; description: string | null; gender: string | null; age: string | null;
+  bloodType: string | null; favourites: number | null; dateOfBirth: RawDate;
+  media?: { nodes: (Pick<RawMedia, "id" | "type" | "format" | "countryOfOrigin" | "title"> & { isAdult: boolean | null } | null)[] } | null;
+  primaryOccupations?: (string | null)[] | null; yearsActive?: (number | null)[] | null; homeTown?: string | null;
+  languageV2?: string | null; dateOfDeath?: RawDate;
+};
+
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// "Mar 4, 1990", "Mar 4" (a character's birthday rarely has a year), "1990".
+function fuzzyDate(d: RawDate) {
+  if (!d || (!d.month && !d.year)) return null;
+  const md = d.month ? `${MONTH_NAMES[d.month - 1]}${d.day ? ` ${d.day}` : ""}` : "";
+  return [md, d.year].filter(Boolean).join(md && d.year ? ", " : "");
+}
+
+export function normalizeEntity(kind: EntityKind, e: RawEntity): EntityDetails {
+  const { paragraphs, facts: fromText } = entityDescription(e.description);
+  const years = (e.yearsActive ?? []).filter((y): y is number => !!y);
+  const own: [string, string | null | undefined][] = [
+    ["Occupation", (e.primaryOccupations ?? []).filter(Boolean).join(", ") || null],
+    ["Gender", e.gender], ["Age", e.age], ["Birthday", fuzzyDate(e.dateOfBirth)],
+    ["Died", fuzzyDate(e.dateOfDeath ?? null)], ["Blood type", e.bloodType],
+    ["Years active", years.length ? (years.length > 1 ? `${years[0]}–${years[1]}` : `${years[0]}–`) : null],
+    ["Home town", e.homeTown], ["Language", kind === "staff" ? e.languageV2 : null],
+  ];
+  const facts = own.flatMap(([label, value]) => (value ? [{ label, value }] : []));
+  // The description often repeats AniList's own fields ("__Age:__ 17"): those win.
+  const known = new Set(facts.map((f) => f.label.toLowerCase()));
+  for (const f of fromText) if (!known.has(f.label.toLowerCase())) { known.add(f.label.toLowerCase()); facts.push(f); }
+  return {
+    kind, id: e.id, name: e.name?.full ?? "Unknown", native: e.name?.native ?? null,
+    alternative: (e.name?.alternative ?? []).filter((n): n is string => !!n?.trim()),
+    image: e.image?.large ?? null, description: paragraphs, facts, favourites: e.favourites,
+    appearsIn: (e.media?.nodes ?? []).flatMap((m) => (m && !m.isAdult ? [{
+      anilistId: m.id, entryType: entryTypeOf(m), title: m.title.english ?? m.title.romaji ?? `#${m.id}`, format: m.format,
+    }] : [])),
+  };
+}
+
+// A character's or staff member's own details: one query per person per TTL.details, cached like
+// title details (unknown ids as null). Fetched only when a node is opened in the world.
+export async function getEntityDetails(kind: EntityKind, id: number): Promise<EntityDetails | null> {
+  return cached(`entity:v1:${kind}:${id}`, TTL.details, async () => {
+    try {
+      if (kind === "character") {
+        const { Character } = await gql<{ Character: RawEntity | null }>(CHARACTER_QUERY, { id });
+        return Character ? normalizeEntity(kind, Character) : null;
+      }
+      const { Staff } = await gql<{ Staff: RawEntity | null }>(STAFF_QUERY, { id });
+      return Staff ? normalizeEntity(kind, Staff) : null;
     } catch (err) {
       if (err instanceof AniListNotFound) return null;
       throw err;
