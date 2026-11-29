@@ -30,3 +30,7 @@ export const META: Record<ThemeId, ExperienceMeta> = {
   "comic-strip": webMeta,
   manga: webMeta,
 };
+
+// What draws the world when a theme's experience throws: the original web.
+export const FALLBACK: ComponentType<ExperienceProps> = web;
+export const FALLBACK_META: ExperienceMeta = webMeta;

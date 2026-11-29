@@ -47,4 +47,7 @@ export type ExperienceMeta = {
   tiers: Tier[]; // the tiers it supports; below them, the world falls back (PLAN §2.3)
   intro: { full: number; short: number }; // seconds, for the director and the skip button
   quality: number; // how many quality steps the governor may take it down before dropping a tier
+  // The hint line at the foot of the screen, at the overview and inside a hub; the web's own
+  // ("Drag to orbit…") when left out.
+  hint?: { overview: string; inside: string };
 };

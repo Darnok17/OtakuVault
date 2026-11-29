@@ -29,7 +29,7 @@ export function QuickNav({ label, reachable, canBack, back }: { label: string; r
         {canBack && <li><button type="button" onClick={back}>← Back</button></li>}
         {reachable.map((r) => (
           <li key={r.id}>
-            <button type="button" onClick={r.go} onFocus={() => setHovered(r.id)} onBlur={() => setHovered(null)}>{r.label}</button>
+            <button type="button" data-target={r.id} onClick={r.go} onFocus={() => setHovered(r.id)} onBlur={() => setHovered(null)}>{r.label}</button>
           </li>
         ))}
       </ul>

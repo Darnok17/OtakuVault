@@ -844,6 +844,15 @@ a.nt-title:hover{color:var(--acc-3);}
 .ow-sheet-body{display:flex;flex:1;min-width:0;min-height:0;}
 .ow-sheet-body > .ow-card{width:100%;}
 @keyframes owIn{from{opacity:0;transform:translateX(12px);}}
+/* Placement "surface": the experience pins the panel onto a plane in its scene and writes its
+   transform every frame (gl/plane-surface.tsx); it stays hidden until it has been placed. Phones
+   keep the bottom sheet (below). */
+@media (min-width:721px){
+  .ow-panel[data-placement="surface"]{
+    left:0;top:0;right:auto;width:360px;max-height:520px;transform-origin:0 0;animation:none;visibility:hidden;will-change:transform;
+  }
+  .ow-panel[data-placement="surface"][data-placed]{visibility:visible;}
+}
 .ow-card.bp-node{height:auto;max-height:100%;overflow:auto;gap:.5rem;padding:16px 16px 14px;box-shadow:var(--shadow-elev-2);}
 .ow-card-img{display:block;width:100%;height:180px;border-radius:calc(6px * var(--r-k));object-fit:cover;object-position:top;flex-shrink:0;}
 .ow-card .bp-tag{font-family:var(--font-mono),var(--font-noto-jp),monospace;}
