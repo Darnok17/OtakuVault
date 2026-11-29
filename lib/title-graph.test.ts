@@ -100,7 +100,7 @@ test("titles of another medium carry a badge and their own route", () => {
   assert.ok(anime.type === "title" && anime.href === "/anime/21");
   const novel = by(96427).detail;
   assert.ok(novel.type === "title" && novel.href === "/novels/96427");
-  assert.equal(mediaBadge("manga", "ONE_SHOT", "anime"), "One shot");
+  assert.equal(mediaBadge("manga", "ONE_SHOT", "anime"), "One Shot");
   assert.equal(mediaBadge("anime", "TV", "anime"), undefined);
 });
 
@@ -111,4 +111,30 @@ test("an anime keeps its cast and watch hub", () => {
   assert.equal(g.hubs.find((h) => h.id === "watch")!.label, "Watch");
   assert.ok(g.hubs[0].nodes.some((n) => n.group === "Studios"));
   assert.ok(!g.hubs[0].nodes.some((n) => n.group === "Publication"));
+});
+
+test("a long-running manga keeps its anime past the franchise cap, TV series first", () => {
+  const spinOffs = Array.from({ length: 40 }, (_, i) => ({
+    id: 1000 + i, relationType: "SPIN_OFF", entryType: "manga" as const, format: "ONE_SHOT", title: `Spin ${i}`, cover: null, startDate: null,
+  }));
+  const relations = [...spinOffs,
+    { id: 3, relationType: "ADAPTATION", entryType: "anime" as const, format: "MOVIE", title: "Film", cover: null, startDate: null },
+    { id: 21, relationType: "ADAPTATION", entryType: "anime" as const, format: "TV", title: "Series", cover: null, startDate: null }];
+  const nodes = buildTitleGraph(details({ relations })).hubs.find((h) => h.id === "franchise")!.nodes;
+  assert.equal(nodes.length, 30);
+  assert.deepEqual(nodes.slice(0, 2).map((n) => n.label), ["Series", "Film"]);
+  assert.equal(nodes[2].detail.type === "title" && nodes[2].detail.format, "One Shot");
+  // An anime keeps its source manga past the cap too.
+  const anime = buildTitleGraph(details({ kind: "ANIME", entryType: "anime",
+    relations: [...spinOffs.map((r) => ({ ...r, entryType: "anime" as const })), { id: 30013, relationType: "SOURCE", entryType: "manga" as const, format: "MANGA", title: "Source", cover: null, startDate: null }] }));
+  assert.ok(anime.hubs.find((h) => h.id === "franchise")!.nodes.some((n) => n.label === "Source"));
+});
+
+test("from a printed work, a creator's other printed works lead their person web", () => {
+  const creator: PersonWorks = { id: 1, name: "Oda", image: null, roles: [], credits: [
+    { ...work(2, 900), role: "Original Creator" },
+    { ...work(3, 100), entryType: "manga", format: "MANGA", role: "Story & Art" },
+  ] };
+  assert.deepEqual(personWeb(creator, "staff", 30013, "manga").map((n) => [n.label, n.badge]), [["Show 3", undefined], ["Show 2", "Anime · TV"]]);
+  assert.deepEqual(personWeb(creator, "staff", 21, "anime").map((n) => [n.label, n.badge]), [["Show 2", undefined], ["Show 3", "Manga"]]);
 });

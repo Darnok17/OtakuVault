@@ -69,8 +69,10 @@ const MAX_NODES = 60;
 const MAX_CAST_LANGUAGES = 3;
 const MAX_FRANCHISE = 30; // long-running shows list dozens of specials; the cut keeps the path and side stories
 
+// AniList enums as words: TV_SHORT → "TV Short", SPIN_OFF → "Spin Off", ONE_SHOT → "One Shot".
+const ACRONYMS = new Set(["TV", "OVA", "ONA"]);
 const enumLabel = (v: string | null) =>
-  v ? v.split("_").map((w) => (w.length <= 3 ? w : w[0] + w.slice(1).toLowerCase())).join(" ") : null;
+  v ? v.split("_").map((w) => (ACRONYMS.has(w) ? w : w[0] + w.slice(1).toLowerCase())).join(" ") : null;
 
 // A hub's own node count, leaving out supporting anchors.
 export const hubSize = (hub: Hub) => hub.nodes.reduce((n, x) => n + (x.anchor ? 0 : 1), 0);
@@ -237,15 +239,24 @@ function staff(d: TitleDetails): WebNode[] {
 const MEDIA_NAME: Record<EntryType, string> = { anime: "Anime", manga: "Manga", webtoon: "Webtoon", novel: "Novel" };
 export function mediaBadge(type: EntryType, format: string | null, pageType: EntryType): string | undefined {
   if (type === pageType) return undefined;
-  if (type !== "anime") return format === "ONE_SHOT" ? "One shot" : MEDIA_NAME[type];
+  if (type !== "anime") return format === "ONE_SHOT" ? "One Shot" : MEDIA_NAME[type];
   const f = enumLabel(format);
   return f ? `Anime · ${f}` : "Anime";
 }
 
 function franchise(d: TitleDetails): WebNode[] {
-  const order = ["PREQUEL", "SEQUEL", "PARENT", "SIDE_STORY", "SPIN_OFF", "ALTERNATIVE", "ADAPTATION", "SOURCE"];
-  const rank = (r: string | null) => { const i = order.indexOf(r ?? ""); return i < 0 ? order.length : i; };
-  return [...d.relations].sort((a, b) => rank(a.relationType) - rank(b.relationType)).slice(0, MAX_FRANCHISE).map((r) => {
+  // The source (usually one manga or novel) is the way across to the original, so it never falls
+  // to the cap. A printed work's adaptations (its anime, above all the TV series) are what people
+  // come for, and a long-runner's dozens of one-shots and spin-offs would otherwise crowd them out.
+  const order = d.entryType === "anime"
+    ? ["PREQUEL", "SEQUEL", "PARENT", "SOURCE", "SIDE_STORY", "SPIN_OFF", "ALTERNATIVE", "ADAPTATION"]
+    : ["PREQUEL", "SEQUEL", "PARENT", "ADAPTATION", "SOURCE", "SIDE_STORY", "SPIN_OFF", "ALTERNATIVE"];
+  const rank = (r: TitleDetails["relations"][number]) => {
+    const i = order.indexOf(r.relationType ?? "");
+    const tv = d.entryType !== "anime" && r.relationType === "ADAPTATION" && r.format === "TV" ? -0.5 : 0;
+    return (i < 0 ? order.length : i) + tv;
+  };
+  return [...d.relations].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_FRANCHISE).map((r) => {
     // Prequels and sequels make the timeline itself; everything else branches off it.
     const spine = r.relationType === "PREQUEL" || r.relationType === "SEQUEL";
     const year = r.startDate?.year ?? null;
@@ -341,7 +352,11 @@ export function personWeb(person: PersonWorks, hub: HubId, showId: number, pageT
       detail: title(r, [`as ${r.character.name}`, enumLabel(r.character.role)].filter(Boolean).join(" · ")),
     }));
   }
-  const credits = person.credits.filter((c) => c.anilistId !== showId).slice(0, MAX_PERSON_WORKS);
+  // From a printed work, the creator's other printed works lead and their anime adaptations
+  // follow; otherwise a mangaka's one hit's films would crowd the rest of their work out.
+  const print = pageType !== "anime";
+  const credits = person.credits.filter((c) => c.anilistId !== showId)
+    .sort((a, b) => (print ? Number(a.entryType === "anime") - Number(b.entryType === "anime") : 0)).slice(0, MAX_PERSON_WORKS);
   const max = credits[0]?.popularity ?? 1;
   return credits.map((c) => ({
     id: `pw:${c.anilistId}`, label: c.title, sub: c.role, image: c.cover, tone: "gold", weight: top(c.popularity, max), group: null,
