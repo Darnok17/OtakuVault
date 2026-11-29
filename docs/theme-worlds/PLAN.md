@@ -502,12 +502,14 @@ against current `main` for all six themes, plus the new outline, text view and e
 
 ---
 
-## 9. Open questions for the user
+## 9. Decisions from the user (2026-11-28)
 
-These are asked once, in the PR thread. The answers will be folded back into this file.
-
-1. Should the world become the default title view (with the classic page as fallback), or stay opt-in?
-2. How much extra download and GPU cost on phones is acceptable for the full experience?
-3. Should sound stay strictly opt-in, or turn on by default after the first opt-in?
-4. Which theme goes first (the recommendation is Matrix, then Rustic), and are authored assets
-   (sound samples, textures, an SFX typeface) OK, or must everything be procedural?
+1. **Default view:** once Matrix and Rustic ship (Phase 7), the world becomes the default on
+   devices that reach the `mid` tier or higher. There is a per-viewer "Open titles as: World ·
+   Page" preference, and the classic page stays canonical for crawlers, no-JS and low-end devices.
+2. **Phone budget:** the budgets in §4 stand. Phones get the `mid` tier of the full concepts.
+3. **Sound:** off for first-time viewers. Once a viewer turns it on, it stays on for them
+   (`ov-world-audio`, per viewer).
+4. **Order and assets:** Matrix goes first, then Rustic, as in §6. Small authored assets (CC0 or
+   self-made audio, textures, OFL fonts, SVG charges) are allowed, with every source recorded in
+   `public/worlds/<theme>/CREDITS.md`.
