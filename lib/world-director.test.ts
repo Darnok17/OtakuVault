@@ -222,3 +222,69 @@ test("unregistering only removes that builder", () => {
   d.go(HOME);
   assert.equal(d.busy, true, "surface kept the newer builder");
 });
+
+/* ---------- the GSAP adapter (engine/director.ts) ---------- */
+// GSAP keeps one callback per event. The adapter used to set onComplete / onReverseComplete
+// itself, replacing the experience's own, so a timeline never finished its own work (ending a
+// flight, tidying up). Now it chains after them. GSAP's core runs in Node without a DOM; these
+// drive the playhead directly rather than wait on its ticker.
+
+test("the adapter keeps a timeline's own completion callbacks", async () => {
+  // The director's own gsap: a separate import can resolve to GSAP's other (ESM or CJS) build,
+  // whose timelines the director wouldn't recognise as timelines.
+  const { Director, playable, gsap } = await import("@/app/_components/world/engine/director");
+  // GSAP's ticker would keep Node's event loop alive, pass or fail.
+  try { await adapterChecks(gsap, Director, playable); } finally { gsap.ticker.sleep(); }
+});
+
+async function adapterChecks(
+  gsap: typeof import("gsap").gsap,
+  Director: typeof import("@/app/_components/world/engine/director").Director,
+  playable: typeof import("@/app/_components/world/engine/director").playable,
+) {
+  const calls: string[] = [];
+  const box = { x: 0 };
+
+  // Its own onComplete runs with its params, then the director hears of the end.
+  const tl = gsap.timeline({ paused: true, onComplete: (a: string) => calls.push(`own:${a}`), onCompleteParams: ["done"] });
+  tl.to(box, { x: 1, duration: 1 });
+  const p = playable(tl);
+  p.onDone((end) => calls.push(`director:${end}`));
+  p.play();
+  p.finish();
+  assert.deepEqual(calls, ["own:done", "director:end"]);
+
+  // And onReverseComplete, set through eventCallback.
+  calls.length = 0;
+  const tl2 = gsap.timeline({ paused: true });
+  tl2.to(box, { x: 2, duration: 1 });
+  tl2.eventCallback("onReverseComplete", () => calls.push("own:back"));
+  const p2 = playable(tl2);
+  p2.onDone((end) => calls.push(`director:${end}`));
+  tl2.progress(0.5);
+  p2.reverse();
+  p2.finish();
+  assert.deepEqual(calls, ["own:back", "director:start"]);
+
+  // A timeline without callbacks of its own still reports its end.
+  calls.length = 0;
+  const tl3 = gsap.timeline({ paused: true }).to(box, { x: 3, duration: 1 });
+  const p3 = playable(tl3);
+  p3.onDone((end) => calls.push(`director:${end}`));
+  p3.play();
+  p3.finish();
+  assert.deepEqual(calls, ["director:end"]);
+
+  // Through the director: skipping a transition runs the experience's onComplete and lands it.
+  const d = new Director();
+  const log: string[] = [];
+  d.on("land", (t) => log.push(`land ${t.kind}`));
+  d.register("*", () => gsap.timeline({ onComplete: () => log.push("own complete") }).to(box, { x: 4, duration: 2 }));
+  d.go(HOME);
+  d.skip();
+  assert.deepEqual(log, ["own complete", "land intro"]);
+  d.go(CAST);
+  d.skip();
+  assert.deepEqual(log.slice(2), ["own complete", "land dive"]);
+  d.dispose();
+}
