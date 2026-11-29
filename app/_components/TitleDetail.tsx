@@ -1,13 +1,13 @@
 import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
 import { headers } from "next/headers";
-import { notFound, redirect } from "next/navigation";
+import { notFound, permanentRedirect, redirect } from "next/navigation";
 import { connection } from "next/server";
 import IndexProvider from "@/app/index-page/_components/IndexProvider";
 import { RecRow } from "@/app/index-page/_components/posters";
 import { getTitleDetails } from "@/lib/catalog";
 import {
-  SEASON_INFO, TITLE_ROUTES, dedupeDetails, descriptionParagraphs, titleHref, uniqueBy,
+  SEASON_INFO, TITLE_ROUTES, dedupeDetails, descriptionParagraphs, titleHref, uniqueBy, worldHref,
   type DetailsResult, type FuzzyDate, type TitleCharacter, type TitleDetails, type TitleStaff, type TitleVoiceActor,
 } from "@/lib/anilist-shared";
 import { auth } from "@/lib/auth";
@@ -18,7 +18,8 @@ import type { EntryType, ListMark } from "@/lib/types";
 import ShowMore from "./title/ShowMore";
 import TitleActions from "./title/TitleActions";
 import TitleDescription from "./title/TitleDescription";
-import TitleWorld from "./world/TitleWorld";
+import WorldShell from "./world/engine/WorldShell";
+import WorldLoading from "./world/engine/WorldLoading";
 
 // The detail page behind /anime/[id], /manga/[id], /webtoons/[id] and /novels/[id]. The title
 // comes from the catalog (lib/catalog), so the page has two streamed holes in a static shell: the
@@ -317,8 +318,19 @@ async function worldMarks(graph: TitleGraph): Promise<Record<number, ListMark> |
 
 /* ---------- Page ---------- */
 
+// The world used to live at ?world=1 on this page; old links (with their ?hub=… place) move on.
+const WORLD_PARAMS = ["hub", "node", "person", "work"] as const;
+function worldRedirect(type: EntryType, id: string, search: Awaited<SearchParams>) {
+  const anilistId = parseTitleId(id);
+  if (!anilistId) notFound();
+  const sp = new URLSearchParams();
+  for (const k of WORLD_PARAMS) { const v = search[k]; if (typeof v === "string") sp.set(k, v); }
+  permanentRedirect(`${worldHref(type, anilistId)}${sp.size ? `?${sp}` : ""}`);
+}
+
 async function TitleContent({ type, params, searchParams }: { type: EntryType; params: Params; searchParams?: SearchParams }) {
   const [{ id }, search] = await Promise.all([params, searchParams]);
+  if (search?.world === "1") worldRedirect(type, id, search);
   const result = await lookup(type, id);
   if (result === "error") return <p className="td-empty td-unreachable">{"> This title couldn't be loaded right now — try again in a moment."}</p>;
   if (result.status === "not-found") notFound();
@@ -334,22 +346,12 @@ async function TitleContent({ type, params, searchParams }: { type: EntryType; p
     </Suspense>
   );
 
-  // The 3D world view, every medium, opt-in while it is being built out (?world=1).
-  if (search?.world === "1") {
-    const graph = buildTitleGraph(d);
-    return (
-      <IndexProvider>
-        <TitleWorld graph={graph} marks={worldMarks(graph)} actions={actions} listHref={titleHref(d.entryType, d.anilistId)} />
-      </IndexProvider>
-    );
-  }
-
   return (
     <IndexProvider>
       <Hero d={d} />
       <div className="td-body">
         {actions}
-        <Link className="btn btn-ghost td-world-link" href={`${titleHref(d.entryType, d.anilistId)}?world=1`}>◈ Explore as a web</Link>
+        <Link className="btn btn-ghost td-world-link" href={worldHref(d.entryType, d.anilistId)}>◈ Explore as a web</Link>
         <Stats d={d} />
         <Section title="Synopsis" kanji="あらすじ">{paragraphs.length > 0 && <TitleDescription paragraphs={paragraphs} />}</Section>
         <Metadata d={d} />
@@ -375,6 +377,38 @@ async function TitleContent({ type, params, searchParams }: { type: EntryType; p
         </Section>
       </div>
     </IndexProvider>
+  );
+}
+
+// The title's 3D world (/[type]/[id]/world), every medium, opt-in while it is being built out.
+async function WorldContent({ type, params }: { type: EntryType; params: Params }) {
+  const { id } = await params;
+  const result = await lookup(type, id);
+  if (result === "error") return <p className="td-empty td-unreachable">{"> This title couldn't be loaded right now — try again in a moment."}</p>;
+  if (result.status === "not-found") notFound();
+  if (result.status === "wrong-type") redirect(worldHref(result.entryType, Number(id)));
+
+  const d = dedupeDetails(result.details);
+  const graph = buildTitleGraph(d);
+  const actions = (
+    <Suspense fallback={<div className="td-actions td-actions-loading" aria-hidden="true" />}>
+      <ActionRow d={d} />
+    </Suspense>
+  );
+  return (
+    <IndexProvider>
+      <WorldShell graph={graph} marks={worldMarks(graph)} actions={actions} listHref={titleHref(d.entryType, d.anilistId)} />
+    </IndexProvider>
+  );
+}
+
+export function TitleWorldDetail({ type, params }: { type: EntryType; params: Params }) {
+  return (
+    <section className="site-page active td-page" data-type={type}>
+      <Suspense fallback={<div className="ow-world"><WorldLoading /></div>}>
+        <WorldContent type={type} params={params} />
+      </Suspense>
+    </section>
   );
 }
 
@@ -408,6 +442,13 @@ export default function TitleDetail({ type, params, searchParams }: { type: Entr
 }
 
 /* ---------- Metadata ---------- */
+
+// The world shows the same title as its page: that page is the one to index.
+export async function titleWorldMetadata(type: EntryType, params: Params) {
+  const [meta, { id }] = await Promise.all([titleMetadata(type, params), params]);
+  const anilistId = parseTitleId(id);
+  return { ...meta, robots: { index: false, follow: true }, ...(anilistId ? { alternates: { canonical: titleHref(type, anilistId) } } : {}) };
+}
 
 export async function titleMetadata(type: EntryType, params: Params) {
   const { id } = await params;

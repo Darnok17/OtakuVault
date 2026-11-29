@@ -13,23 +13,22 @@ import {
   type GroupLabel, type HubLayout, type V3, type Viewport, type WorldLayout,
 } from "@/lib/title-graph-layout";
 import type { ListMark } from "@/lib/types";
-import Bloom from "./bloom";
-import { DiscBatch, HaloBatch, PortraitAtlas, type DiscLook } from "./disc-batch";
-import { FatLines, type LineLook } from "./fat-lines";
-import { STATUS_TONE, markFraction, markGlyphs } from "./list-marks";
-import { coreColor, type SceneTheme } from "./scene-theme";
-import { useWorldHover, useWorldInsets } from "./world-store";
+import type { Location } from "@/lib/world-location";
+import { STATUS_TONE, markFraction, markGlyphs } from "../../engine/list-marks";
+import { useWorldHover, useWorldInsets } from "../../engine/store";
+import type { Marks, PersonView } from "../../engine/types";
+import Bloom from "../../gl/bloom";
+import { DiscBatch, HaloBatch, PortraitAtlas, type DiscLook } from "../../gl/disc-batch";
+import { FatLines, type LineLook } from "../../gl/fat-lines";
+import { coreColor, type SceneTheme } from "../../gl/scene-theme";
 
 // The 3D half of the title world. Everything is laid out once (lib/title-graph-layout.ts); this
 // file draws it, animates clusters opening and closing, moves the camera, and keeps one DOM layer
 // of labels pinned to the 3D nodes (so labels use the theme's real fonts).
 
-// person: the staff id whose web of other works is open (from the focused cast or staff node);
-// work: the node selected inside that web.
-export type Focus = { hub: HubId | null; node: string | null; person: number | null; work: string | null };
-// The open person web; works is null while it loads.
-export type PersonView = { id: number; works: WebNode[] | null };
-type Marks = Record<number, ListMark> | null;
+// Where you are (lib/world-location.ts): person is the staff id whose web of other works is open
+// (from the focused cast or staff node); work is the node selected inside that web.
+type Focus = Location;
 
 type Props = {
   graph: TitleGraph;
