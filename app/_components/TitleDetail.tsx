@@ -334,8 +334,8 @@ async function TitleContent({ type, params, searchParams }: { type: EntryType; p
     </Suspense>
   );
 
-  // The 3D world view, anime only while it is being built out (?world=1).
-  if (type === "anime" && search?.world === "1") {
+  // The 3D world view, every medium, opt-in while it is being built out (?world=1).
+  if (search?.world === "1") {
     const graph = buildTitleGraph(d);
     return (
       <IndexProvider>
@@ -349,9 +349,7 @@ async function TitleContent({ type, params, searchParams }: { type: EntryType; p
       <Hero d={d} />
       <div className="td-body">
         {actions}
-        {type === "anime" && (
-          <Link className="btn btn-ghost td-world-link" href={`${titleHref(d.entryType, d.anilistId)}?world=1`}>◈ Explore as a web</Link>
-        )}
+        <Link className="btn btn-ghost td-world-link" href={`${titleHref(d.entryType, d.anilistId)}?world=1`}>◈ Explore as a web</Link>
         <Stats d={d} />
         <Section title="Synopsis" kanji="あらすじ">{paragraphs.length > 0 && <TitleDescription paragraphs={paragraphs} />}</Section>
         <Metadata d={d} />

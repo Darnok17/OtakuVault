@@ -134,10 +134,12 @@ function FranchiseProgress({ hub, graph, marks }: { hub: Hub; graph: TitleGraph;
   const done = stops.filter((s) => s.mark?.status === "completed").length;
   const watching = stops.filter((s) => s.mark?.status === "watching").length;
   const unstarted = stops.filter((s) => !s.mark).length;
+  // "watching" or "reading" when the franchise is one medium; a mixed one is just under way.
+  const going = new Set(stops.map((s) => s.type)).size === 1 ? statusText("watching", graph.entryType).toLowerCase() : "in progress";
   return (
     <div className="ow-progress">
       <p className="ow-card-sub">
-        <strong>{done} of {stops.length}</strong> completed{watching > 0 && ` · ${watching} watching`}{unstarted > 0 && ` · ${unstarted} not started`}
+        <strong>{done} of {stops.length}</strong> completed{watching > 0 && ` · ${watching} ${going}`}{unstarted > 0 && ` · ${unstarted} not started`}
       </p>
       <ol className="ow-progress-bar" aria-label="Your progress through the franchise, oldest first">
         {stops.map((s) => (
@@ -276,7 +278,7 @@ export default function TitleWorld({ graph, marks: marksPromise, actions, listHr
   const personState = useWorldPeople((s) => (personOpen ? s.people[personId] : undefined));
   useEffect(() => { if (personOpen) loadPerson(personId); }, [personOpen, personId, loadPerson]);
   const works = useMemo(() => (hub && personState?.status === "ready" && personState.person
-    ? personWeb(personState.person, hub.id, graph.anilistId) : null), [hub, personState, graph.anilistId]);
+    ? personWeb(personState.person, hub.id, graph.anilistId, graph.entryType) : null), [hub, personState, graph.anilistId, graph.entryType]);
   const work = works?.find((w) => w.id === params.get("work")) ?? null;
 
   const focus = useMemo<Focus>(() => ({

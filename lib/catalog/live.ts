@@ -443,6 +443,8 @@ export async function getAiringStatus(anilistIds: number[]): Promise<Map<number,
 
 const PERSON_MAX = 30;
 const PERSON_MEDIA = `id type format countryOfOrigin isAdult popularity startDate { year } title { romaji english } coverImage { large }`;
+// Staff credits are asked for per type: unfiltered, AniList returns a short page that is nearly all
+// anime, so a mangaka's other manga and novels went missing behind the films of their one hit.
 const PERSON_QUERY = `
   query ($id: Int, $perPage: Int) {
     Staff(id: $id) {
@@ -450,7 +452,10 @@ const PERSON_QUERY = `
       characterMedia(page: 1, perPage: $perPage, sort: POPULARITY_DESC) {
         edges { characterRole characters { id name { full } image { large } } node { ${PERSON_MEDIA} } }
       }
-      staffMedia(page: 1, perPage: $perPage, sort: POPULARITY_DESC) {
+      animeStaff: staffMedia(page: 1, perPage: $perPage, sort: POPULARITY_DESC, type: ANIME) {
+        edges { staffRole node { ${PERSON_MEDIA} } }
+      }
+      printStaff: staffMedia(page: 1, perPage: $perPage, sort: POPULARITY_DESC, type: MANGA) {
         edges { staffRole node { ${PERSON_MEDIA} } }
       }
     }
@@ -462,8 +467,10 @@ type RawPersonMedia = Pick<RawMedia, "id" | "type" | "format" | "countryOfOrigin
 type RawStaffWorks = {
   id: number; name: { full: string | null } | null; image: { large: string | null } | null;
   characterMedia: { edges: { characterRole: string | null; characters: ({ id: number; name: { full: string | null }; image: { large: string | null } | null } | null)[] | null; node: RawPersonMedia | null }[] } | null;
-  staffMedia: { edges: { staffRole: string | null; node: RawPersonMedia | null }[] } | null;
+  animeStaff: RawStaffMedia | null;
+  printStaff: RawStaffMedia | null;
 };
+type RawStaffMedia = { edges: { staffRole: string | null; node: RawPersonMedia | null }[] };
 
 const personWork = (m: RawPersonMedia): PersonWork => ({
   anilistId: m.id, entryType: entryTypeOf(m), title: m.title.english ?? m.title.romaji ?? `#${m.id}`,
@@ -485,7 +492,7 @@ function normalizePerson(p: RawStaffWorks): PersonWorks {
   }
   // Several credits on one show (Director, Storyboard (eps 1, 5)) make one work.
   const credits = new Map<number, PersonCredit>();
-  for (const e of p.staffMedia?.edges ?? []) {
+  for (const e of [...p.animeStaff?.edges ?? [], ...p.printStaff?.edges ?? []]) {
     if (!e.node || e.node.isAdult) continue;
     const hit = credits.get(e.node.id);
     if (hit) hit.role = [hit.role, e.staffRole].filter(Boolean).join(", ") || null;
@@ -493,14 +500,16 @@ function normalizePerson(p: RawStaffWorks): PersonWorks {
   }
   return {
     id: p.id, name: p.name?.full ?? "Unknown", image: p.image?.large ?? null,
-    roles: roles.slice(0, PERSON_MAX * 2), credits: [...credits.values()].slice(0, PERSON_MAX * 2),
+    roles: roles.slice(0, PERSON_MAX * 2),
+    // Both types in one list, most popular first (a stable sort keeps AniList's order on ties).
+    credits: [...credits.values()].sort((a, b) => b.popularity - a.popularity).slice(0, PERSON_MAX * 2),
   };
 }
 
 // A person's other works: one Staff query per person per TTL.details, cached like title details
 // (unknown ids as null). Fetched only when someone opens that person's web.
 export async function getPersonWorks(personId: number): Promise<PersonWorks | null> {
-  return cached(`person:v1:${personId}`, TTL.details, async () => {
+  return cached(`person:v2:${personId}`, TTL.details, async () => {
     try {
       const { Staff } = await gql<{ Staff: RawStaffWorks | null }>(PERSON_QUERY, { id: personId, perPage: 50 });
       return Staff ? normalizePerson(Staff) : null;

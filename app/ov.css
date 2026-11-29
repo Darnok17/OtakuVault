@@ -798,6 +798,11 @@ a.nt-title:hover{color:var(--acc-3);}
 .ow-label.has-mark{display:flex;flex-direction:column;align-items:center;gap:1px;}
 .ow-label-text{max-width:160px;overflow:hidden;text-overflow:ellipsis;}
 .ow-label-mark{font-family:var(--font-mono),monospace;font-size:10px;font-weight:600;letter-spacing:.04em;color:var(--c);}
+/* A title of another medium than the page's (Manga, Novel, Anime · TV), so a mixed franchise reads at a glance. */
+.ow-label-badge{
+  font-family:var(--font-mono),monospace;font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--fg-dim);
+  border:1px solid color-mix(in srgb,var(--fg-dim) 45%,transparent);border-radius:3px;padding:0 4px;line-height:1.5;
+}
 
 /* HUD: the title, where you are, and the list actions — the tracker stays one click away. */
 .ow-hud{
