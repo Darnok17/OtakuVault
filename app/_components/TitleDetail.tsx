@@ -397,7 +397,8 @@ async function WorldContent({ type, params }: { type: EntryType; params: Params 
   );
   return (
     <IndexProvider>
-      <WorldShell graph={graph} marks={worldMarks(graph)} actions={actions} listHref={titleHref(d.entryType, d.anilistId)} />
+      {/* Keyed per title: flying to another title's world arrives in a fresh one (its director plays the intro). */}
+      <WorldShell key={`${d.entryType}:${d.anilistId}`} graph={graph} marks={worldMarks(graph)} actions={actions} listHref={titleHref(d.entryType, d.anilistId)} />
     </IndexProvider>
   );
 }
