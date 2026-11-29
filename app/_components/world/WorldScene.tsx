@@ -80,7 +80,7 @@ function LabelFlush() {
 }
 
 // mark: the "in your list" glyphs (✓ ★4.5), a second line under a title node's name.
-type Label = { id: string; text: string; sub?: string; mark?: string; kind: "core" | "hub" | "node" | "fact" | "group"; tone?: string };
+type Label = { id: string; text: string; sub?: string; mark?: string; badge?: string; kind: "core" | "hub" | "node" | "fact" | "group"; tone?: string };
 
 function LabelLayer({ graph, layout, works, marks }: { graph: TitleGraph; layout: WorldLayout; works: WebNode[] | null; marks: Marks }) {
   const layer = useRef<HTMLDivElement>(null);
@@ -89,7 +89,7 @@ function LabelLayer({ graph, layout, works, marks }: { graph: TitleGraph; layout
   const labels = useMemo<Label[]>(() => {
     const node = (n: WebNode): Label => {
       const m = markOf(n, marks);
-      return { id: n.id, text: n.label, kind: n.image ? "node" : "fact", mark: m && markGlyphs(m), tone: m && STATUS_TONE[m.status] };
+      return { id: n.id, text: n.label, kind: n.image ? "node" : "fact", mark: m && markGlyphs(m), badge: n.badge, tone: m && STATUS_TONE[m.status] };
     };
     return [
       { id: "core", text: graph.title, kind: "core" },
@@ -166,10 +166,16 @@ function LabelLayer({ graph, layout, works, marks }: { graph: TitleGraph; layout
     <div className="ow-labels" ref={layer} aria-hidden="true">
       {labels.map((l) => (
         <div key={l.id} ref={(el) => { if (el) els.current.set(l.id, el); else els.current.delete(l.id); }}
-          className={`ow-label ow-label-${l.kind}${l.mark ? " has-mark" : ""}${hovered === l.id ? " is-hot" : ""}`}
+          className={`ow-label ow-label-${l.kind}${l.mark || l.badge ? " has-mark" : ""}${hovered === l.id ? " is-hot" : ""}`}
           style={{ visibility: "hidden", ...(l.tone ? { "--c": `var(--${l.tone})` } : {}) } as CSSProperties}>
           {l.kind === "hub" ? <><span>{l.text}</span><small>{l.sub}</small></>
-            : l.mark ? <><span className="ow-label-text">{l.text}</span><small className="ow-label-mark">{l.mark}</small></> : l.text}
+            : l.mark || l.badge ? (
+              <>
+                <span className="ow-label-text">{l.text}</span>
+                {l.badge && <small className="ow-label-badge">{l.badge}</small>}
+                {l.mark && <small className="ow-label-mark">{l.mark}</small>}
+              </>
+            ) : l.text}
         </div>
       ))}
     </div>

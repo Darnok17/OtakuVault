@@ -35,6 +35,9 @@ export type WebNode = {
   links?: string[]; // ids of nodes in the same hub this one is drawn connected to (a voice actor → their characters)
   anchor?: boolean; // a supporting node, not counted as one of the hub's own (the characters a cast web hangs from)
   start?: number | null; // sortable start date, yyyymm; orders the franchise timeline
+  // A short media tag under the disc's label ("Manga", "Anime · TV"), for a title of another
+  // medium than the page's own, so a franchise mixing anime, manga and novels reads at a glance.
+  badge?: string;
 };
 
 export type Hub = {
@@ -76,39 +79,76 @@ const yyyymm = (d: FuzzyDate | null) => (d?.year ? d.year * 100 + (d.month ?? 0)
 
 const KEY_ROLE = /^(director|original creator|music|character design|screenplay|series composition)/i;
 
-// Facts sit in four small sub-clusters around the core (the node's `group`); `detail.group` is the
+// Facts sit in small sub-clusters around the core (the node's `group`); `detail.group` is the
 // finer label shown on the card. Weight ≥ 0.7 is labelled from afar, the rest once you lean in.
-export const FACT_GROUPS = ["Genres", "Stats", "Studios", "Tags"] as const;
+// Studios is anime's corner; printed works put their publication run there instead, so the two
+// never meet and share a place in the layout.
+export const FACT_GROUPS = ["Genres", "Stats", "Studios", "Publication", "Tags"] as const;
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthYear = (d: FuzzyDate | null) => (d?.year ? (d.month ? `${MONTHS[d.month - 1]} ${d.year}` : String(d.year)) : null);
+
+// A printed work's run: "Jul 1997 – now", "Mar 2018 – 2023", "Jul 2021" for a one-shot.
+function publishedRun(d: TitleDetails) {
+  const from = monthYear(d.startDate);
+  if (!from) return null;
+  if (d.status === "RELEASING" || d.status === "HIATUS") return `${from} – now`;
+  const to = d.endDate?.year ? String(d.endDate.year) : null;
+  return to && to !== String(d.startDate!.year) ? `${from} – ${to}` : from;
+}
+
+const PRINT_STATUS: Record<string, string> = {
+  RELEASING: "Releasing", FINISHED: "Finished", HIATUS: "On hiatus", NOT_YET_RELEASED: "Upcoming", CANCELLED: "Cancelled",
+};
+
+const plural = (n: number, one: string) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 
 function details(d: TitleDetails): WebNode[] {
   const fact = (cluster: (typeof FACT_GROUPS)[number], group: string, label: string, tone: Tone, weight: number): WebNode => ({
     id: `fact:${group}:${label}`, label, sub: group, image: null, tone, weight, detail: { type: "fact", group }, group: cluster,
   });
+  const facts = (cluster: (typeof FACT_GROUPS)[number], tone: Tone, rows: [string, string | null][]) =>
+    rows.flatMap(([g, v]) => (v ? [fact(cluster, g, v, tone, 0.75)] : []));
   const tags = [...d.tags].sort((a, b) => b.rank - a.rank).slice(0, 14);
+  const score: [string, string | null] = ["Score", d.averageScore != null ? `${d.averageScore}%` : null];
+  const anime = d.entryType === "anime";
   const season = d.season && d.seasonYear ? `${SEASON_INFO[d.season].label} ${d.seasonYear}` : null;
   return [
     ...d.genres.map((g) => fact("Genres", "Genre", g, "acc-1", 0.9)),
-    ...d.studios.map((s) => fact("Studios", s.isMain ? "Studio" : "Producer", s.name, "violet", s.isMain ? 0.85 : 0.4)),
-    ...[
-      ["Format", enumLabel(d.format)], ["Source", enumLabel(d.source)], ["Season", season],
-      ["Episodes", d.episodes ? `${d.episodes} episodes` : null], ["Score", d.averageScore != null ? `${d.averageScore}%` : null],
-    ].flatMap(([g, v]) => (v ? [fact("Stats", g!, v, "gold", 0.75)] : [])),
+    ...(anime ? [
+      ...d.studios.map((s) => fact("Studios", s.isMain ? "Studio" : "Producer", s.name, "violet", s.isMain ? 0.85 : 0.4)),
+      ...facts("Stats", "gold", [
+        ["Format", enumLabel(d.format)], ["Source", enumLabel(d.source)], ["Season", season],
+        ["Episodes", d.episodes ? `${d.episodes} episodes` : null], score,
+      ]),
+    ] : [
+      // AniList keeps no magazine or serialization for printed works; the run is what it has.
+      ...facts("Stats", "gold", [["Format", enumLabel(d.format)], ["Source", enumLabel(d.source)], score]),
+      ...facts("Publication", "violet", [
+        ["Status", d.status ? PRINT_STATUS[d.status] ?? enumLabel(d.status) : null], ["Published", publishedRun(d)],
+        ["Chapters", d.chapters ? plural(d.chapters, "chapter") : null], ["Volumes", d.volumes ? plural(d.volumes, "volume") : null],
+      ]),
+    ]),
     // Capped below 0.7: tags are the long tail, labelled only up close.
     ...tags.map((t) => fact("Tags", "Tag", t.name, "acc-3", 0.2 + (t.rank / 100) * 0.45)),
   ];
 }
 
 function characters(d: TitleDetails): WebNode[] {
+  // AniList lists the anime's voice actors on a manga's characters too; a printed work has none.
+  const voiced = d.entryType === "anime";
   // AniList already orders by relevance; mains first keeps them on the inner ring.
   const sorted = [...d.characters].sort((a, b) => Number(b.role === "MAIN") - Number(a.role === "MAIN"));
   return sorted.slice(0, MAX_NODES).map((c) => ({
     id: `char:${c.id}`, label: c.name, sub: enumLabel(c.role), image: c.image,
     tone: c.role === "MAIN" ? "acc-1" : "rose", weight: c.role === "MAIN" ? 1 : 0.45,
-    detail: { type: "character", role: c.role, voiceActors: c.voiceActors }, group: c.role === "MAIN" ? "main" : "supporting",
+    detail: { type: "character", role: c.role, voiceActors: voiced ? c.voiceActors : [] }, group: c.role === "MAIN" ? "main" : "supporting",
   }));
 }
 
 function cast(d: TitleDetails): WebNode[] {
+  // Only anime has a cast. (AniList hangs the adaptation's voice actors off a manga's characters.)
+  if (d.entryType !== "anime") return [];
   // One node per voice actor; someone voicing two characters links to both.
   const byId = new Map<number, { va: TitleVoiceActor; chars: TitleCharacter[]; main: boolean }>();
   for (const c of d.characters) for (const va of c.voiceActors) {
@@ -152,19 +192,54 @@ const STAFF_TESTS: [RegExp, (typeof STAFF_GROUPS)[number]][] = [
   [/creator|original story|composition|script|screenplay|writ|story\b/i, "Writing"],
   [/director|storyboard|direction/i, "Direction"],
 ];
+// A printed work's credits: who made it, who helped draw it, its editors, and the people who
+// brought it into other languages (Translator (English: vols 1-13), Lettering (English)).
+export const PRINT_STAFF_GROUPS = ["Creators", "Assistants", "Editing", "Translation", "Other"] as const;
+const PRINT_STAFF_TESTS: [RegExp, (typeof PRINT_STAFF_GROUPS)[number]][] = [
+  [/translat|letter|locali[sz]|touch-?up|typeset|\((english|french|german|spanish|polish|portuguese|italian|thai|vietnamese|chinese|korean|indonesian|russian)\b/i, "Translation"],
+  [/assist/i, "Assistants"],
+  [/edit/i, "Editing"],
+  [/story|art\b|original|creator|illustrat|author|writ|character design|script/i, "Creators"],
+];
+type StaffGroup = (typeof STAFF_GROUPS)[number] | (typeof PRINT_STAFF_GROUPS)[number];
+
 // A person's first listed role decides their group (commas inside "(eps 1, 5)" don't split).
-export function staffGroup(role: string | null): (typeof STAFF_GROUPS)[number] {
+export function staffGroup(role: string | null, type: EntryType = "anime"): StaffGroup {
   const first = (role ?? "").split(/,\s*(?![^()]*\))/)[0];
-  return STAFF_TESTS.find(([re]) => re.test(first))?.[1] ?? "Other";
+  const tests: [RegExp, StaffGroup][] = type === "anime" ? STAFF_TESTS : PRINT_STAFF_TESTS;
+  return tests.find(([re]) => re.test(first))?.[1] ?? "Other";
+}
+
+// The credits to lead with, best first. Anime: the key production roles. Printed works: the
+// original creator, then story, art and illustration (a translator's "(English)" never counts).
+const PRINT_KEY: RegExp[] = [/^original (creator|story|work)/i, /^story\s*&\s*art/i, /^(story|author|writ)/i, /^(art|illustrat)/i, /^original character design/i];
+function keyRank(role: string | null, type: EntryType): number {
+  const r = (role ?? "").trim();
+  if (type === "anime") return KEY_ROLE.test(r) ? 1 : 0;
+  if (staffGroup(r, type) !== "Creators") return 0;
+  const i = PRINT_KEY.findIndex((re) => re.test(r));
+  return i < 0 ? 0.5 : PRINT_KEY.length - i;
 }
 
 function staff(d: TitleDetails): WebNode[] {
-  const people = uniqueBy(d.staff, (s) => s.id, (a, b) => ({ ...a, role: [a.role, b.role].filter(Boolean).join(", ") }));
-  return people.sort((a, b) => Number(KEY_ROLE.test(b.role ?? "")) - Number(KEY_ROLE.test(a.role ?? "")))
+  const people = uniqueBy(d.staff, (s) => s.id, (a, b) => ({ ...a, role: [a.role, b.role].filter(Boolean).join(", ") }))
+    .map((s) => ({ ...s, role: s.role?.trim() || null }));
+  const rank = (s: { role: string | null }) => keyRank(s.role, d.entryType);
+  // Stable sort: within a rank AniList's relevance order stands.
+  return people.sort((a, b) => rank(b) - rank(a))
     .slice(0, MAX_NODES).map((s) => ({
       id: `staff:${s.id}`, label: s.name, sub: s.role, image: s.image, tone: "violet",
-      weight: KEY_ROLE.test(s.role ?? "") ? 0.9 : 0.4, detail: { type: "person", role: s.role }, group: staffGroup(s.role),
+      weight: rank(s) > 0 ? 0.9 : 0.4, detail: { type: "person", role: s.role }, group: staffGroup(s.role, d.entryType),
     }));
+}
+
+// The badge for a title of another medium than the page's: "Manga", "Novel", "Anime · Movie".
+const MEDIA_NAME: Record<EntryType, string> = { anime: "Anime", manga: "Manga", webtoon: "Webtoon", novel: "Novel" };
+export function mediaBadge(type: EntryType, format: string | null, pageType: EntryType): string | undefined {
+  if (type === pageType) return undefined;
+  if (type !== "anime") return format === "ONE_SHOT" ? "One shot" : MEDIA_NAME[type];
+  const f = enumLabel(format);
+  return f ? `Anime · ${f}` : "Anime";
 }
 
 function franchise(d: TitleDetails): WebNode[] {
@@ -181,7 +256,7 @@ function franchise(d: TitleDetails): WebNode[] {
         type: "title", anilistId: r.id, entryType: r.entryType, relation: enumLabel(r.relationType), format: enumLabel(r.format), year,
         href: titleHref(r.entryType, r.id),
       },
-      group: spine ? "spine" : r.relationType ?? "OTHER", start: yyyymm(r.startDate),
+      group: spine ? "spine" : r.relationType ?? "OTHER", start: yyyymm(r.startDate), badge: mediaBadge(r.entryType, r.format, d.entryType),
     };
   });
 }
@@ -189,7 +264,7 @@ function franchise(d: TitleDetails): WebNode[] {
 function similar(d: TitleDetails): WebNode[] {
   return d.recommendations.slice(0, 24).map((t, i) => ({
     id: `sim:${t.anilistId}`, label: t.title, sub: t.startYear ? String(t.startYear) : null, image: t.thumb ?? t.cover, tone: "gold",
-    weight: 1 - i / 24, group: null,
+    weight: 1 - i / 24, group: null, badge: mediaBadge(t.entryType, t.format, d.entryType),
     detail: {
       type: "title", anilistId: t.anilistId, entryType: t.entryType, relation: null, format: enumLabel(t.format), year: t.startYear ?? null,
       href: titleHref(t.entryType, t.anilistId),
@@ -197,6 +272,7 @@ function similar(d: TitleDetails): WebNode[] {
   }));
 }
 
+// Where to watch it, or for a printed work where to read it: the same external links either way.
 function watch(d: TitleDetails): WebNode[] {
   const links = uniqueBy([
     ...(d.trailer?.site === "youtube" ? [{ url: `https://www.youtube.com/watch?v=${d.trailer.id}`, site: "Trailer" }] : []),
@@ -205,12 +281,13 @@ function watch(d: TitleDetails): WebNode[] {
     ...(d.idMal ? [{ url: `https://myanimelist.net/${d.kind.toLowerCase()}/${d.idMal}`, site: "MyAnimeList" }] : []),
   ], (l) => l.url);
   return links.slice(0, MAX_NODES).map((l, i) => ({
-    id: `link:${l.url}`, label: l.site, sub: i === 0 && l.site === "Trailer" ? "Watch the trailer" : "External link",
+    id: `link:${l.url}`, label: l.site, sub: i === 0 && l.site === "Trailer" ? "Watch the trailer" : d.entryType === "anime" ? "External link" : "Read or look it up",
     image: null, tone: "acc-3", weight: l.site === "Trailer" ? 1 : 0.6, detail: { type: "link", url: l.url }, group: null,
   }));
 }
 
 export function buildTitleGraph(d: TitleDetails): TitleGraph {
+  const anime = d.entryType === "anime";
   const hubs: Hub[] = [
     { id: "details", label: "Details", kanji: "詳細", tone: "gold", nodes: details(d) },
     { id: "characters", label: "Characters", kanji: "登場人物", tone: "acc-1", nodes: characters(d) },
@@ -218,7 +295,9 @@ export function buildTitleGraph(d: TitleDetails): TitleGraph {
     { id: "staff", label: "Staff", kanji: "スタッフ", tone: "violet", nodes: staff(d) },
     { id: "franchise", label: "Franchise", kanji: "関連作品", tone: "azure", nodes: franchise(d) },
     { id: "similar", label: "Similar", kanji: "おすすめ", tone: "gold", nodes: similar(d) },
-    { id: "watch", label: "Watch", kanji: "視聴", tone: "acc-3", nodes: watch(d) },
+    // The id stays "watch" (it's the ?hub= in shared links); printed works call it Read.
+    anime ? { id: "watch", label: "Watch", kanji: "視聴", tone: "acc-3", nodes: watch(d) }
+      : { id: "watch", label: "Read", kanji: "読む", tone: "acc-3", nodes: watch(d) },
   ];
   return {
     anilistId: d.anilistId, entryType: d.entryType, title: d.title, romaji: d.romaji, english: d.english, native: d.native, cover: d.cover,
@@ -245,7 +324,8 @@ const MAX_PERSON_WORKS = 30;
 // A person's other works as web nodes, most popular first (the layout puts those closest): for a
 // voice actor the characters they voice, for staff the titles they worked on. This show is left
 // out, it's the web you came from.
-export function personWeb(person: PersonWorks, hub: HubId, showId: number): WebNode[] {
+// Works of another medium than the page's carry a badge, as in the franchise web.
+export function personWeb(person: PersonWorks, hub: HubId, showId: number, pageType: EntryType = "anime"): WebNode[] {
   const top = (popularity: number, max: number) => 0.35 + 0.65 * Math.sqrt(popularity / Math.max(max, 1));
   const title = (w: PersonWorks["credits"][number] | PersonWorks["roles"][number], credit: string): NodeDetail => ({
     type: "title", anilistId: w.anilistId, entryType: w.entryType, relation: null, format: enumLabel(w.format), year: w.year,
@@ -257,6 +337,7 @@ export function personWeb(person: PersonWorks, hub: HubId, showId: number): WebN
     return roles.map((r) => ({
       id: `pw:${r.anilistId}:${r.character.id}`, label: r.character.name, sub: r.title, image: r.character.image ?? r.cover,
       tone: r.character.role === "MAIN" ? "acc-1" : "rose", weight: top(r.popularity, max), group: null,
+      badge: mediaBadge(r.entryType, r.format, pageType),
       detail: title(r, [`as ${r.character.name}`, enumLabel(r.character.role)].filter(Boolean).join(" · ")),
     }));
   }
@@ -264,6 +345,7 @@ export function personWeb(person: PersonWorks, hub: HubId, showId: number): WebN
   const max = credits[0]?.popularity ?? 1;
   return credits.map((c) => ({
     id: `pw:${c.anilistId}`, label: c.title, sub: c.role, image: c.cover, tone: "gold", weight: top(c.popularity, max), group: null,
+    badge: mediaBadge(c.entryType, c.format, pageType),
     detail: title(c, c.role ?? "Staff"),
   }));
 }

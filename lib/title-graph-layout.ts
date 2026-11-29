@@ -1,4 +1,4 @@
-import { FACT_GROUPS, STAFF_GROUPS, type Hub, type HubId, type Tone, type TitleGraph, type WebNode } from "@/lib/title-graph";
+import { FACT_GROUPS, PRINT_STAFF_GROUPS, STAFF_GROUPS, type Hub, type HubId, type Tone, type TitleGraph, type WebNode } from "@/lib/title-graph";
 
 // Where everything sits in the 3D world. Deterministic — no physics — so a title always looks the
 // same, and camera moves never fight a settling simulation. Pure math on plain tuples.
@@ -202,14 +202,17 @@ function castLayout(hub: Hub): Local {
 
 const STAFF_TONES: Record<string, Tone> = {
   Direction: "gold", Writing: "acc-3", "Music & sound": "rose", "Animation & art": "acc-1", Other: "violet",
+  Creators: "gold", Assistants: "acc-1", Editing: "acc-3", Translation: "rose",
 };
+// Anime and print groups in one order; a web only ever holds one set (plus the shared Other).
+const ALL_STAFF_GROUPS = [...new Set([...STAFF_GROUPS, ...PRINT_STAFF_GROUPS])].sort((a, b) => Number(a === "Other") - Number(b === "Other"));
 
 function staffLayout(hub: Hub): Local {
   const nodes = new Array<V3>(hub.nodes.length);
   const edges: Local["edges"] = [];
   const groups: GroupLabel[] = [];
   const joints: V3[] = [];
-  const present = STAFF_GROUPS.map((g) => ({ g, members: indexOf(hub.nodes, (n) => n.group === g) })).filter((x) => x.members.length);
+  const present = ALL_STAFF_GROUPS.map((g) => ({ g, members: indexOf(hub.nodes, (n) => n.group === g) })).filter((x) => x.members.length);
   const step = 0.95;
   const radii = present.map((p) => sunflowerRadius(p.members.length, step) + 0.7);
   // Sub-clusters around the hub, each given an arc in proportion to its size, and pushed out
@@ -318,9 +321,10 @@ function watchLayout(hub: Hub): Local {
   return { nodes, joints: [], edges: nodes.map((_, i) => [HUB_END, i]), groups: [] };
 }
 
-const FACT_TONES: Record<string, Tone> = { Genres: "acc-1", Stats: "gold", Studios: "violet", Tags: "acc-3" };
-// Where each fact cluster sits around the core: [x side, y side].
-const FACT_SIDES: Record<string, [number, number]> = { Genres: [-1, 1], Stats: [1, 1], Studios: [1, -1], Tags: [-1, -1] };
+const FACT_TONES: Record<string, Tone> = { Genres: "acc-1", Stats: "gold", Studios: "violet", Publication: "violet", Tags: "acc-3" };
+// Where each fact cluster sits around the core: [x side, y side]. Studios (anime) and Publication
+// (printed works) never share a web, so they share a corner.
+const FACT_SIDES: Record<string, [number, number]> = { Genres: [-1, 1], Stats: [1, 1], Studios: [1, -1], Publication: [1, -1], Tags: [-1, -1] };
 
 function detailsLayout(hub: Hub): Local {
   const nodes = new Array<V3>(hub.nodes.length);
