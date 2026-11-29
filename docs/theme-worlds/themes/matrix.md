@@ -112,7 +112,13 @@ described below.
 - **Holograms**: the portrait is sampled in a worker into points (≈ 20 k on high, 6 k mid). Depth
   comes from a **fake bas-relief**: luminance, plus a radial "face bulge" centred on the top-third
   centre (where AniList portraits put faces), plus a blurred-luminance base. That gives a convincing
-  relief without ML. The points are coloured from the portrait, mixed toward phosphor. The shader
+  relief without ML, and it is the depth on every phone and every non-`high` device. **On desktop
+  `high` tier**, a Depth Anything V2 Small model (PLAN §2.6, §4.1) estimates real depth in a worker
+  after the first hologram is opened. When the map arrives, the points ease from the fake relief
+  to the real shape over about 600 ms, so the hologram visibly "resolves" (hair gains volume, the
+  face turns properly 3D). Depth maps are cached per portrait, so the next visit is instant. The
+  real depth also allows a gentle parallax turn of about ±25° as the camera moves, where the fake
+  relief only holds up at about ±12° before it looks flat. The points are coloured from the portrait, mixed toward phosphor. The shader
   adds horizontal scanline banding scrolling upward, a per-point shimmer, and an occasional
   rate-limited glitch band that offsets a slice (through the photosensitivity guard).
   - The **projector**: a volumetric cone from the pedestal (an additive cone mesh with a fresnel and
@@ -182,5 +188,11 @@ typing.
   background (the luminance-depth edge case: add a rim term from the portrait's alpha or edge
   detection).
 - No more than 3 glitch bands per second, through the guard.
+- ML depth (desktop `high` only):
+  - It never loads on phones, lower tiers, `saveData`, effects off or reduced motion.
+  - The fake depth shows first and the real depth eases in.
+  - There are no requests outside our own origin.
+  - The second visit uses the cached model and depth maps.
+  - The "Detailed holograms" setting turns it off and clears the cache.
 - The novel synopsis-glyph mosaic works.
 - The Relay's glyph set changes per language.

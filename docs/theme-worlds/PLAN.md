@@ -225,7 +225,8 @@ Each one has to earn its place. "Experience" means the library loads only in the
 | **opentype.js** | rustic, manga (headings only) | Turns a heading into glyph outline paths, so ink can *write* it stroke by stroke (DrawSVG along the outline, then a wet fill). Loaded with the experience; fonts come from the existing next/font files (OFL). |
 | **WebAudio, no library** | engine/audio | The bus needs a real graph: filters for the Construct's dive sweeps, `PannerNode` for spatial clicks, granular quill scratch, CRT hum synthesis. Howler would sit on top of WebAudio and hide it, and Tone.js (~90 KB gz) is only worth it for sequenced generative music, which no concept needs. The thin bus is about 300 lines: decoding, a voice pool, ducking and the unlock-on-gesture. |
 | **Custom shaders, no library** | each experience | Page curl, glyph rain, hologram point clouds, screentone, Ben-Day/CMYK, CRT/VHS, ink wash and brush SDF are all small focused GLSL. A library adds nothing here. |
-| *Considered, not adopted* | | **Theatre.js**: an editor-studio workflow and a heavy runtime; GSAP timelines in code are reviewable in PRs. **detect-gpu**: fetches benchmark data from a CDN at runtime (an external request on every visit); our own heuristics plus a runtime governor are enough (§4). **Depth-estimation ML** (for 3D holograms): about 25 MB of model for a nicer depth map; the Construct fakes depth convincingly (see its concept). **KTX2/Basis**: only if GPU texture memory shows up as a problem; authored textures are few and small. |
+| **@huggingface/transformers + Depth Anything V2 Small** (desktop only) | matrix (holograms), loaded on demand | Real per-pixel depth from a portrait, so a hologram has true shape (nose, hair volume, shoulders) in place of the fake bas-relief. Runs in a worker on WebGPU, falling back to WASM. Only the **Small** model is allowed: it is Apache-2.0, while Base and Large are non-commercial. The model is self-hosted with remote model fetching turned off. Gated to desktop `high` tier only (§4.1); phones and every other tier keep the fake depth. |
+| *Considered, not adopted* | | **Theatre.js**: an editor-studio workflow and a heavy runtime; GSAP timelines in code are reviewable in PRs. **detect-gpu**: fetches benchmark data from a CDN at runtime (an external request on every visit); our own heuristics plus a runtime governor are enough (§4). **KTX2/Basis**: only if GPU texture memory shows up as a problem; authored textures are few and small. |
 
 ---
 
@@ -330,8 +331,10 @@ The engine keeps today's cards (NodeCard, HubCard, PersonCard, FranchiseProgress
 - The world route renders per request like the title page, since `lookup()` already awaits
   `connection()`. If the static shell is optimized later, the graph can be cached and marks keep
   streaming outside it.
-- No analytics or external requests from the experiences: no CDN-fetched benchmarks, fonts or
-  sounds.
+- No analytics or external requests from the experiences: no CDN-fetched benchmarks, fonts,
+  sounds or models. The depth model is served from our own origin, and the transformers.js
+  settings forbid fetching from the Hugging Face hub. Portraits never leave the browser:
+  depth runs locally.
 
 ---
 
@@ -371,6 +374,42 @@ the tier, with hysteresis. The viewer can pin a tier in Settings later.
 - The intro never blocks input, and the HUD and outline work before the scene is ready.
 
 ---
+
+### 4.1 Desktop-only ML depth
+
+Matrix holograms get model-estimated depth (§2.6) only when **all** of these hold:
+
+- the tier is `high`, and it isn't a phone or tablet (no coarse pointer as the primary input, and
+  the viewport is wider than `PHONE_WIDTH`);
+- `deviceMemory ≥ 8` where the browser reports it;
+- `saveData` is off.
+
+It also stays off when effects are off or reduced motion is on. It's an enhancement, so those
+modes keep the cheaper path.
+
+How it loads and runs:
+
+- **Progressive.** The fake bas-relief draws first, every time. The model starts downloading
+  only after the viewer opens their *first* hologram in a visit, never during the intro.
+- **Swap.** When the depth map is ready (well under a second per portrait on a WebGPU desktop),
+  the points ease from the fake depth to the real one over about 600 ms. It reads as the
+  hologram "resolving", and it is instant under reduced motion.
+- **Worker.** Inference runs in a dedicated worker. WebGPU is used when available, otherwise WASM
+  with threads; if neither works, the fake depth stays.
+- **Caching.**
+  - The model files go in the Cache API after the first download, so later visits cost nothing.
+  - The depth map for each portrait goes in IndexedDB (a 128×128 8-bit map is about 16 KB),
+    keyed by portrait URL, and is capped by LRU.
+  - Hover prefetch can compute the next pedestal's depth while the viewer is reading.
+- **Budget.** The model is up to about 27 MB, a one-off and desktop only, and it doesn't count
+  against §4's per-theme asset budget. Its worker and runtime JS sit in their own chunk
+  (≈ 250 KB gz plus the WASM file), never in the Matrix chunk itself. The quantized Small model
+  is the target. If one file exceeds the Workers static-asset limit of 25 MiB per file, either
+  serve it from our R2 bucket on the same origin or pick the next-smaller quantization. Check this
+  when it's added.
+- **Settings.** There's a viewer setting, "Detailed holograms (downloads ~27 MB once)", next to
+  the effects switch. It defaults to on wherever the gate passes, and turning it off clears the
+  cached model.
 
 ## 5. Testing and verification
 
@@ -415,7 +454,7 @@ experience covers anything not built yet.
 | Phase | Scope | Size |
 |---|---|---|
 | **0. Engine** | The refactor of §2–3 with **no visual change**. Today's world becomes the `web` experience behind the registry. Includes the route move and redirect, `location.ts`, the director (web uses it for its existing flights), the outline + text view, the audio bus (silent: no cues yet), tiers/governor, motion guard, `getEntityAction` + `EntityCard` in the panel (visible in `web` too, a real win on its own), `gl/` extraction, `postprocessing` replacing UnrealBloom in `web`, GSAP added, test hooks + `world-shots.mjs`. | **L** (0a: route, location, outline, entities; 0b: director, audio bus, tiers, post, test rig) |
-| **1. Matrix: The Construct** | The flagship. Matrix is the **default theme**, so most visitors see it first, and its technology (instanced GL, bloom, points) builds on what exists. 1a: the construct space, glyph rain volume, the cover-mosaic monolith intro, sectors, camera grammar, every hub's staging, transitions. 1b: holograms, the decoding record panel, sound design, phone and low-tier versions. | **XL** |
+| **1. Matrix: The Construct** | The flagship. Matrix is the **default theme**, so most visitors see it first, and its technology (instanced GL, bloom, points) builds on what exists. 1a: the construct space, glyph rain volume, the cover-mosaic monolith intro, sectors, camera grammar, every hub's staging, transitions. 1b: holograms, the decoding record panel, sound design, phone and low-tier versions. 1c: desktop-only ML depth for holograms (§4.1). | **XL** (+ **S** for 1c) |
 | **2. Rustic: The Codex** | The second flagship, chosen because it is the *least* like a web. It proves the engine generalizes: a DOM-surface hybrid, pagination, page-curl, ink. 2a: book, desk, candle, cover sigil, index, page flip and riffle, section and entity pages, ink links. 2b: ink-writing (opentype + reveal shader), the manga binding (right-to-left), the webtoon scroll, sound, phone single-page. | **XL** |
 | **3. Manga Panel: The Volume** | Reuses the Codex's pagination and flip (right-to-left) and the post pipeline (screentone). Panel solver, gutter-flight camera, focus lines, brush SDF, kana SFX. | **L** |
 | **4. Retro: Late-Night Broadcast** | The CRT wall with round-robin render targets, the push-through-the-glass transition, the synthwave inner world, foil cards, the CRT/VHS post pass, the remote-control grammar, synthesized hum and pads. | **L** |
