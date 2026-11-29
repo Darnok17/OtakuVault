@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Screenshots of the title world for human review (docs/theme-worlds/PLAN.md §5): every theme ×
-// {anime, manga} × {desktop, phone} × {overview, a hub, a node, a person web, reduced motion}.
+// {anime, manga, webtoon, novel} × {desktop, phone} × {overview, a hub, a node, a person web,
+// reduced motion}, and on request every hub ("hubs") and frames from the intro ("intro", the full
+// one on a fresh tab; "intro-short", as after another world).
 // Headless Chromium draws WebGL through SwiftShader, so frame rates mean nothing here; draw
 // calls, triangles and textures (window.__world.stats) are what to check against the budgets.
 // There is no pixel-diff gate (GL output varies across drivers): it only asserts that the canvas
@@ -11,8 +13,8 @@
 //   WORLD_BASE=http://localhost:3003 WORLD_OUT=.world-shots/run1 node scripts/world-shots.mjs
 //
 // Env: WORLD_BASE (server), WORLD_OUT (folder, default .world-shots/<timestamp>), WORLD_THEMES,
-// WORLD_MEDIA (anime,manga), WORLD_VIEWPORTS (desktop,phone), WORLD_STATES (overview,hub,node,
-// person,reduced), WORLD_CLOCK (the frozen time in seconds, default 12), WORLD_TIER (pins the
+// WORLD_MEDIA (anime,manga; also webtoon,novel), WORLD_VIEWPORTS (desktop,phone), WORLD_STATES
+// (overview,hub,node,person,reduced; also hubs,intro,intro-short), WORLD_CLOCK (the frozen time in seconds, default 12), WORLD_TIER (pins the
 // tier: "device" pins what the viewport stands for, high on desktop and mid on phones, as real
 // devices get; "auto" lets SwiftShader be detected, which is low; or high/mid/low), CHROMIUM (executable),
 // WORLD_LD_LIBRARY_PATH (extra shared-library folder for Chromium, if the system lacks some).
@@ -46,8 +48,9 @@ const SIZES = {
   phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
 };
 
-// Known-good titles: Frieren (a big cast, a long franchise) and a manga. The manga's node and
-// person web are found from its own outline, whose links carry every location.
+// Known-good titles: Frieren (a big cast, a long franchise), a manga (Berserk), a webtoon (Solo
+// Leveling) and a light novel (Mushoku Tensei). Print titles' nodes and person webs are found
+// from their own outline, whose links carry every location.
 const TITLES = {
   anime: {
     path: "/anime/154587/world",
@@ -63,7 +66,17 @@ const TITLES = {
     path: "/manga/30002/world",
     states: { overview: "", hub: "hub=staff", node: "discover:node", person: "discover:person", reduced: "discover:node" },
   },
+  webtoon: {
+    path: "/webtoons/105398/world",
+    states: { overview: "", hub: "hub=staff", node: "discover:node", person: "discover:person", reduced: "discover:node" },
+  },
+  novel: {
+    path: "/novels/85470/world",
+    states: { overview: "", hub: "hub=details", node: "discover:node", person: "discover:person", reduced: "discover:node" },
+  },
 };
+// The intro's frames, in seconds after the scene is up (the full one runs about 5 s).
+const INTRO_AT = { intro: [0.5, 1.5, 2.6, 3.6, 6], "intro-short": [0.3, 0.7, 2] };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -110,6 +123,31 @@ async function discover(page, what) {
   return href ? href.slice(1) : null;
 }
 
+// Every hub's own location (?hub=x), from the outline.
+async function hubsOf(page) {
+  const hrefs = await page.$$eval(".ow-outline a[href^='?hub=']", (as) => as.map((a) => a.getAttribute("href")));
+  return [...new Set(hrefs.filter((h) => /^\?hub=[^&]+$/.test(h)).map((h) => h.slice(1)))];
+}
+
+async function shoot(page, label, url, vp, errors, report) {
+  const png = await page.screenshot({ type: "png" });
+  await writeFile(path.join(OUT, `${label}.png`), png);
+  const box = await page.$eval(".ow-world canvas", (c) => { const r = c.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }).catch(() => null);
+  const spread = box ? await canvasSpread(png, { ...box, vp }) : 0;
+  const world = await worldState(page);
+  const blank = spread < 2;
+  // AniList's CDN refuses the first, cached, non-CORS copy of a portrait; the texture
+  // loader then retries with a cache-bust. Those errors are expected.
+  const real = errors.filter((e) => !/CORS|Access-Control-Allow-Origin|net::ERR_FAILED/i.test(e));
+  report.push({ label, url, spread: Number(spread.toFixed(1)), blank, world, errors: real });
+  const s = world?.stats;
+  console.log(`${blank ? "BLANK" : "ok   "} ${label}  spread=${spread.toFixed(1)}`
+    + (world ? `  tier=${world.tier} exp=${world.experience}${s ? ` calls=${s.calls} tris=${s.triangles} tex=${s.textures} fps=${s.fps} dpr=${s.dpr}` : ""}` : "  (no hooks)")
+    + (real.length ? `  errors=${real.length}` : ""));
+  for (const e of real.slice(0, 3)) console.log(`        ${e.slice(0, 200)}`);
+  return blank;
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
   const browser = await chromium.launch({
@@ -136,6 +174,35 @@ async function main() {
           page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
           await page.emulateMedia({ reducedMotion: state === "reduced" ? "reduce" : "no-preference" });
           try {
+            const tier = tierFor(vp);
+            const urlOf = (query, clock = true) => `${title.path}?${[query, clock && `worldclock=${CLOCK}`, tier && `worldtier=${tier}`].filter(Boolean).join("&")}`;
+            if (state in INTRO_AT) {
+              // A fresh tab plays the full intro; the cross-title flag makes it the short one.
+              if (state === "intro-short") await page.addInitScript(() => sessionStorage.setItem("ov-world-arrived", "1"));
+              const url = urlOf("", false);
+              await page.goto(url, { waitUntil: "domcontentloaded" });
+              await page.waitForFunction(() => window.__world?.ready === true, null, { timeout: 60_000 });
+              const t0 = Date.now();
+              for (const at of INTRO_AT[state]) {
+                await sleep(Math.max(0, at * 1000 - (Date.now() - t0)));
+                if (await shoot(page, `${label}-${at}s`, url, vp, errors, report)) failures++;
+              }
+              await page.close();
+              continue;
+            }
+            if (state === "hubs") {
+              await page.goto(urlOf(""), { waitUntil: "domcontentloaded" });
+              await page.waitForSelector(".ow-outline a", { state: "attached", timeout: 60_000 });
+              const hubs = await hubsOf(page);
+              for (const q of hubs) {
+                const url = urlOf(q);
+                await page.goto(url, { waitUntil: "domcontentloaded" });
+                await settle(page, label);
+                if (await shoot(page, `${label}-${q.slice(4)}`, url, vp, errors, report)) failures++;
+              }
+              await page.close();
+              continue;
+            }
             let query = title.states[state];
             if (query?.startsWith("discover:")) {
               const what = query.slice("discover:".length);
@@ -147,27 +214,10 @@ async function main() {
               query = found[what];
               if (!query) { console.warn(`  ${label}: nothing to discover, skipped`); await page.close(); continue; }
             }
-            const tier = tierFor(vp);
-            const url = `${title.path}?${[query, `worldclock=${CLOCK}`, tier && `worldtier=${tier}`].filter(Boolean).join("&")}`;
+            const url = urlOf(query);
             await page.goto(url, { waitUntil: "domcontentloaded" });
             await settle(page, label);
-            const png = await page.screenshot({ type: "png" });
-            const file = path.join(OUT, `${label}.png`);
-            await writeFile(file, png);
-            const box = await page.$eval(".ow-world canvas", (c) => { const r = c.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }).catch(() => null);
-            const spread = box ? await canvasSpread(png, { ...box, vp }) : 0;
-            const world = await worldState(page);
-            const blank = spread < 2;
-            if (blank) failures++;
-            // AniList's CDN refuses the first, cached, non-CORS copy of a portrait; the texture
-            // loader then retries with a cache-bust. Those errors are expected.
-            const real = errors.filter((e) => !/CORS|Access-Control-Allow-Origin|net::ERR_FAILED/i.test(e));
-            report.push({ label, url, spread: Number(spread.toFixed(1)), blank, world, errors: real });
-            const s = world?.stats;
-            console.log(`${blank ? "BLANK" : "ok   "} ${label}  spread=${spread.toFixed(1)}`
-              + (world ? `  tier=${world.tier} exp=${world.experience}${s ? ` calls=${s.calls} tris=${s.triangles} tex=${s.textures} fps=${s.fps} dpr=${s.dpr}` : ""}` : "  (no hooks)")
-              + (real.length ? `  errors=${real.length}` : ""));
-            for (const e of real.slice(0, 3)) console.log(`        ${e.slice(0, 200)}`);
+            if (await shoot(page, label, url, vp, errors, report)) failures++;
           } catch (e) {
             failures++;
             report.push({ label, error: String(e) });
