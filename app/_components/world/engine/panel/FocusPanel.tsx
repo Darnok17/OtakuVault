@@ -62,7 +62,7 @@ export default function FocusPanel({ focusKey, panelRef, children }: { focusKey:
         onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
         <span aria-hidden="true" />
       </button>
-      <div className="ow-sheet-body" id="ow-sheet-body" aria-live="polite"
+      <div className="ow-sheet-body" id="ow-sheet-body"
         onClick={(e) => { if (!sheetOpen && isPhone() && !(e.target as HTMLElement).closest("a, button")) setSheetOpen(true); }}>
         {children}
       </div>

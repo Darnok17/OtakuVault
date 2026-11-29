@@ -3,8 +3,9 @@
 import type { ComponentType } from "react";
 import dynamic from "next/dynamic";
 import type { ThemeId } from "@/lib/themes";
-import type { ExperienceProps } from "../engine/types";
+import type { ExperienceMeta, ExperienceProps } from "../engine/types";
 import WorldLoading from "../engine/WorldLoading";
+import { meta as webMeta } from "./web/meta";
 
 // Which experience draws the world for each theme. Each is its own lazily loaded chunk (client
 // only: there's no canvas on the server), so a page carries just the active theme's. Until a
@@ -18,4 +19,14 @@ export const EXPERIENCES: Record<ThemeId, ComponentType<ExperienceProps>> = {
   minimal: web,
   "comic-strip": web,
   manga: web,
+};
+
+// Each experience's meta, readable without loading the experience.
+export const META: Record<ThemeId, ExperienceMeta> = {
+  matrix: webMeta,
+  rustic: webMeta,
+  retro: webMeta,
+  minimal: webMeta,
+  "comic-strip": webMeta,
+  manga: webMeta,
 };

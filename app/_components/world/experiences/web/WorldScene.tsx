@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type CSSProperties } from "react";
+import { createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type CSSProperties } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Billboard, CameraControls } from "@react-three/drei";
 import {
@@ -16,11 +16,14 @@ import type { ListMark } from "@/lib/types";
 import type { Location } from "@/lib/world-location";
 import { STATUS_TONE, markFraction, markGlyphs } from "../../engine/list-marks";
 import { useWorldHover, useWorldInsets } from "../../engine/store";
+import { gsap, playable, type Director } from "../../engine/director";
 import type { Marks, PersonView } from "../../engine/types";
-import Bloom from "../../gl/bloom";
 import { DiscBatch, HaloBatch, PortraitAtlas, type DiscLook } from "../../gl/disc-batch";
 import { FatLines, type LineLook } from "../../gl/fat-lines";
+import Governor from "../../gl/governor";
+import Post from "../../gl/post";
 import { coreColor, type SceneTheme } from "../../gl/scene-theme";
+import WorldStats from "../../gl/stats";
 
 // The 3D half of the title world. Everything is laid out once (lib/title-graph-layout.ts); this
 // file draws it, animates clusters opening and closing, moves the camera, and keeps one DOM layer
@@ -39,7 +42,16 @@ type Props = {
   reducedMotion: boolean;
   onFocus: (hub: HubId | null, node?: string | null, person?: number | null, work?: string | null) => void;
   onBack: () => void;
+  director: Director; // camera flights run as its transitions
+  frozen: number | null; // the test hooks' frozen clock (seconds), or null
+  dpr: number; // the governor's DPR ceiling
+  quality: number; // the governor's quality step: the bloom gets cheaper, then goes
+  onReady: () => void;
 };
+
+// The frozen clock (engine/test-hooks.ts): ambient motion (spins, drift, pulses) stops at that
+// time so screenshots are reproducible; transitions and fades still converge.
+const FrozenClock = createContext<number | null>(null);
 
 const markOf = (node: WebNode, marks: Marks) => (node.detail.type === "title" ? marks?.[node.detail.anilistId] : undefined);
 
@@ -75,6 +87,15 @@ function LabelFlush() {
   const camera = useThree((s) => s.camera);
   useEffect(() => { labelSync.camera = camera; }, [camera]);
   useFrame(() => labelSync.flush?.());
+  return null;
+}
+
+// Tells the engine the scene is up once a frame has been drawn.
+function FirstFrame({ onReady }: { onReady: () => void }) {
+  const frames = useRef(0);
+  useFrame(() => {
+    if (frames.current < 2 && ++frames.current === 2) onReady();
+  });
   return null;
 }
 
@@ -365,12 +386,14 @@ function Core({ graph, theme, focus, onPick }: { graph: TitleGraph; theme: Scene
   const recede = focus.hub != null && focus.hub !== "details";
   const o = recede ? 0.18 : 1;
   const shellLines = useFatLines(shellPositions.length / 6, lineLook(theme, color, (theme.style.glow ? 0.55 : 0.85) * o), shellPositions);
+  const frozen = use(FrozenClock);
 
   useFrame((_, dt) => {
     setLabelOpacity("core", approach(labelOpacity("core"), focus.hub ? 0 : 1, dt));
     if (shell.current) {
-      shell.current.rotation.y += dt * 0.12;
-      shell.current.rotation.x += dt * 0.04;
+      const spin = frozen == null ? dt : 0;
+      shell.current.rotation.y += spin * 0.12;
+      shell.current.rotation.x += spin * 0.04;
       shell.current.scale.setScalar(approach(shell.current.scale.x, hovered ? 1.08 : 1, dt, 10));
     }
   });
@@ -465,7 +488,8 @@ function StaticEdges({ graph, layout, theme, focus }: { graph: TitleGraph; layou
 
 function Dust({ layout, theme }: { layout: WorldLayout; theme: SceneTheme }) {
   const ref = useRef<Group>(null);
-  useFrame((_, dt) => { if (ref.current) ref.current.rotation.y += dt * 0.004; });
+  const frozen = use(FrozenClock);
+  useFrame((_, dt) => { if (ref.current && frozen == null) ref.current.rotation.y += dt * 0.004; });
   return (
     <group ref={ref}>
       <points>
@@ -606,6 +630,7 @@ function Cluster({ hub, at, person = false, cover, layout, theme, active, select
   }, [person, at, hub, marks, franchiseMark]);
   const pulseFlash = useMemo(() => (theme.style.glow ? new Color("#ffffff") : theme.ink), [theme]);
   const pulseStrength = reducedMotion ? 0 : theme.style.pulse;
+  const frozen = use(FrozenClock);
   const lastPulse = useRef<typeof pulseEdges | null>(null);
   const vp = useViewport();
   // Labels beyond the key nodes appear once the camera is a fifth closer than this web's framing.
@@ -686,7 +711,7 @@ function Cluster({ hub, at, person = false, cover, layout, theme, active, select
       pulseEdges.forEach(([a, b], k) => pulseLines.set(k, end(a), end(b)));
       pulseLines.commit(pulseEdges.length);
     }
-    const now = state.clock.elapsedTime;
+    const now = frozen ?? state.clock.elapsedTime;
     pulseLines.fade(Math.min(1, theme.style.lineOpacity * 2.4) * t * (receded ? 0 : 1));
     pulseLines.pulse(now, pulseStrength, pulseFlash, true);
     hotLines.pulse(now, pulseStrength * 0.8, pulseFlash);
@@ -796,36 +821,71 @@ function useViewport(): Viewport {
   return useMemo(() => ({ width: size.width, height: size.height, insets: insets ?? undefined }), [size, insets]);
 }
 
-function CameraRig({ layout, graph, focus, personAt, works, reducedMotion }: {
-  layout: WorldLayout; graph: TitleGraph; focus: Focus; personAt: HubLayout | null; works: WebNode[] | null; reducedMotion: boolean;
+// How long a flight takes, as far as the director is concerned: CameraControls' smoothTime of
+// 0.55 s has the camera within about 2% of its target by then, so that's where it lands.
+const FLIGHT = 1.2;
+
+function CameraRig({ layout, graph, focus, personAt, works, reducedMotion, director }: {
+  layout: WorldLayout; graph: TitleGraph; focus: Focus; personAt: HubLayout | null; works: WebNode[] | null; reducedMotion: boolean; director: Director;
 }) {
   const controls = useRef<ComponentRef<typeof CameraControls>>(null);
   const idle = useRef(0);
   const size = useViewport();
   const aspect = size.width / Math.max(size.height, 1);
+  const frozen = use(FrozenClock);
   // Zooming out may go a little past the furthest framed view, whatever the screen.
   const maxView = useMemo(() => Math.max(...graph.hubs.map((h) => {
     const v = cameraFor(layout, h.id, null, size);
     return Math.hypot(v.pos[0] - v.target[0], v.pos[1] - v.target[1], v.pos[2] - v.target[2]);
   })), [graph, layout, size]);
 
-  useEffect(() => {
-    const c = controls.current;
-    if (!c) return;
+  // Where the camera should be for this place, on this screen.
+  const view = useMemo(() => {
     const hub = focus.hub ? graph.hubs.find((h) => h.id === focus.hub) : null;
     const index = hub && focus.node ? hub.nodes.findIndex((n) => n.id === focus.node) : -1;
     // A person web once it's loaded; until then the camera waits on the person's own node.
     const work = personAt && works && focus.work ? works.findIndex((w) => w.id === focus.work) : -1;
-    const view = personAt ? cameraForPerson(personAt, work >= 0 ? work : null, size) : cameraFor(layout, focus.hub, index >= 0 ? index : null, size);
-    idle.current = 0;
-    void c.setLookAt(...view.pos, ...view.target, !reducedMotion);
-  }, [focus.hub, focus.node, focus.work, personAt, works, layout, graph, reducedMotion, size]);
+    return personAt ? cameraForPerson(personAt, work >= 0 ? work : null, size) : cameraFor(layout, focus.hub, index >= 0 ? index : null, size);
+  }, [focus.hub, focus.node, focus.work, personAt, works, layout, graph, size]);
+
+  // The last view flown to, and a way to fly to the current one from outside React's render
+  // (the director's timelines). Layout effect: it's current before the director runs a move.
+  const flown = useRef<typeof view | null>(null);
+  const fly = useRef<(smooth: boolean) => void>(() => {});
+  useLayoutEffect(() => {
+    fly.current = (smooth) => {
+      const c = controls.current;
+      if (!c) return;
+      flown.current = view;
+      idle.current = 0;
+      void c.setLookAt(...view.pos, ...view.target, smooth);
+    };
+  }, [view]);
+
+  // Moves between places are the director's transitions: the flight starts as the move does,
+  // and the move lands once the camera has arrived. A new move mid-flight jumps this one to its
+  // end and the camera simply turns toward the new target (the spring carries its momentum);
+  // going back mid-flight reverses it. Under reduced motion it's a cut, landing at once.
+  useEffect(() => director.register(["dive", "surface", "lateral"], () => {
+    const smooth = !reducedMotion;
+    fly.current(smooth);
+    if (!smooth) return null;
+    const p = playable(gsap.timeline().to({}, { duration: FLIGHT }));
+    return { ...p, reverse: () => { fly.current(smooth); p.reverse(); } };
+  }), [director, reducedMotion]);
+
+  // Anything else that changes the framing (the screen, the panel, a person web arriving, the
+  // first frame) re-aims the camera directly.
+  useEffect(() => {
+    if (flown.current === view) return;
+    fly.current(!reducedMotion);
+  }, [view, reducedMotion]);
 
   // A slow drift around the orb when nobody is touching it on the overview.
   useFrame(({ scene }, dt) => {
     idle.current += dt;
     const c = controls.current;
-    if (!reducedMotion && !focus.hub && idle.current > 4 && c) c.azimuthAngle += dt * 0.05;
+    if (!reducedMotion && frozen == null && !focus.hub && idle.current > 4 && c) c.azimuthAngle += dt * 0.05;
     // Fog keeps its depth relative to what's framed: a 60-strong cast seen from far back
     // shouldn't drown in it, and the overview keeps its designed falloff.
     if (c && scene.fog instanceof Fog) {
@@ -846,7 +906,7 @@ function CameraRig({ layout, graph, focus, personAt, works, reducedMotion }: {
 // A person web as mounted: kept (with its nodes and layout) while it folds back after closing.
 type MountedPerson = { key: string; hub: Hub; at: HubLayout; nodeId: string; person: number };
 
-function World({ graph, theme, focus, person, marks, reducedMotion, onFocus, layout, personAt }: Props & { layout: WorldLayout; personAt: HubLayout | null }) {
+function World({ graph, theme, focus, person, marks, reducedMotion, onFocus, layout, personAt, director, frozen, quality, onReady }: Props & { layout: WorldLayout; personAt: HubLayout | null }) {
   // Clusters stay mounted while they fold back up, then leave.
   const [mounted, setMounted] = useState<HubId[]>(focus.hub ? [focus.hub] : []);
   if (focus.hub && !mounted.includes(focus.hub)) setMounted([...mounted, focus.hub]);
@@ -890,9 +950,12 @@ function World({ graph, theme, focus, person, marks, reducedMotion, onFocus, lay
             onPick={(node) => onFocus(p.hub.id, p.nodeId, p.person, node.id)} onGone={() => setPeople((m) => m.filter((x) => x.key !== p.key))} />
         );
       })}
-      {theme.style.bloom && theme.fx && <Bloom look={theme.style.bloom} />}
-      <CameraRig layout={layout} graph={graph} focus={focus} personAt={personAt} works={person?.works ?? null} reducedMotion={reducedMotion} />
+      {theme.style.bloom && theme.fx && <Post bloom={theme.style.bloom} quality={quality} />}
+      <CameraRig layout={layout} graph={graph} focus={focus} personAt={personAt} works={person?.works ?? null} reducedMotion={reducedMotion} director={director} />
       <LabelFlush />
+      <Governor paused={frozen != null} />
+      <WorldStats />
+      <FirstFrame onReady={onReady} />
     </>
   );
 }
@@ -911,7 +974,7 @@ export default function WorldScene(props: Props) {
     <>
       <Canvas
         className="ow-canvas"
-        dpr={[1, 1.75]}
+        dpr={[1, props.dpr]}
         camera={{ fov: 45, near: 0.1, far: 260, position: OVERVIEW.pos }}
         gl={{ antialias: true, powerPreference: "high-performance", alpha: true }}
         // Capture phase: the camera controls stop pointerdown from bubbling.
@@ -922,7 +985,9 @@ export default function WorldScene(props: Props) {
           if (e.type === "click" && d && Math.hypot(e.clientX - d[0], e.clientY - d[1]) < 5) props.onBack();
         }}
       >
-        <World {...props} layout={layout} personAt={personAt} />
+        <FrozenClock value={props.frozen}>
+          <World {...props} layout={layout} personAt={personAt} />
+        </FrozenClock>
       </Canvas>
       <LabelLayer graph={props.graph} layout={layout} works={person?.works ?? null} marks={props.marks} />
     </>

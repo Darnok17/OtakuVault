@@ -42,10 +42,13 @@ function Crumbs({ crumbs }: { crumbs: Crumb[] }) {
 
 // The HUD: where you are, the title, and the user's list actions. A div, not a <header>: the page
 // already has the site's.
-export default function Hud({ graph, crumbs, actions, listHref, hereMark, textView, onTextView }: {
+export default function Hud({ graph, crumbs, actions, listHref, hereMark, textView, onTextView, sound, onSound, onSkip }: {
   graph: TitleGraph; crumbs: Crumb[]; actions: ReactNode; listHref: string; hereMark: ListMark | undefined;
   textView: boolean | null; // null: no toggle (the text view is all there is, without WebGL)
   onTextView: () => void;
+  sound: boolean; // the world's sound is on (engine/audio/bus.ts)
+  onSound: () => void;
+  onSkip: (() => void) | null; // while an intro plays
 }) {
   // The phone HUD's action menu. Closes on a click outside it or Esc (an open status dropdown
   // inside it gets Esc first).
@@ -72,6 +75,13 @@ export default function Hud({ graph, crumbs, actions, listHref, hereMark, textVi
       {textView ? "3D view" : "Text view"}
     </button>
   );
+  // Sound: off until the viewer turns it on, then remembered for them. A real button with its
+  // state in words, not just an icon.
+  const soundToggle = (
+    <button type="button" className="btn btn-ghost ow-sound-toggle" aria-pressed={sound} onClick={onSound} title="Sound (M)">
+      {sound ? "Sound on" : "Sound off"}
+    </button>
+  );
 
   return (
     <div className="ow-hud" data-actions={actionsOpen || undefined}>
@@ -92,13 +102,16 @@ export default function Hud({ graph, crumbs, actions, listHref, hereMark, textVi
           <div className="ow-hud-more">
             {graph.score != null && <span className="td-chip">★ {graph.score}%</span>}
             {textToggle}
+            {soundToggle}
             <Link className="btn btn-ghost" href={listHref}>List view</Link>
           </div>
         </div>
       </div>
       <div className="ow-hud-side">
+        {onSkip && <button type="button" className="btn btn-ghost ow-skip" onClick={onSkip} title="Skip (S)">Skip</button>}
         {graph.score != null && <span className="td-chip">★ {graph.score}%</span>}
         {textToggle}
+        {soundToggle}
         <Link className="btn btn-ghost" href={listHref}>List view</Link>
       </div>
     </div>
