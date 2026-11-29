@@ -43,17 +43,19 @@ const still = (pos: V3, look: V3, cone: [number, number] = [0.35, 0.2]): Station
 
 // The camera framing one target: in front of it, a little to its left so the record pane fits on
 // its right, looking at it. `back` is how far in front.
-export function focusStation(t: Target, back = 3.2, toward: V3 = [0, 0, 1]): Station {
+export function focusStation(t: Target, back = 3.2, toward: V3 = [0, 0, 1], phone = false): Station {
   const [hx, hy] = t.half;
-  const d = Math.max(back, Math.max(hx * 2.2, hy * 2.6) + 1.2);
+  // Phones: the record is a bottom sheet, so the target is centred, a step farther off, and
+  // framed high (the camera looks a little below it).
+  const d = Math.max(back, Math.max(hx * 2.2, hy * 2.6) + 1.2) * (phone ? 1.45 : 1);
   const n = Math.hypot(toward[0], toward[2]) || 1;
   const dir: V3 = [toward[0] / n, 0, toward[2] / n];
   // Right of the view direction (dir points back at the camera): (-dir.z, 0, dir.x) is to the left.
   const right: V3 = [dir[2], 0, -dir[0]];
-  const side = Math.min(1.1, d * 0.28);
-  const look = add(t.pos, [right[0] * side, 0, right[2] * side]);
+  const side = phone ? 0 : Math.min(1.1, d * 0.28);
+  const look = add(t.pos, [right[0] * side, phone ? -hy * 1.1 : 0, right[2] * side]);
   // A little above the target's centre, wherever its floor is (rooms sit far below the atrium).
-  const pos = add(look, [dir[0] * d, 0.25 + hy * 0.15, dir[2] * d]);
+  const pos = add(t.pos, [right[0] * side + dir[0] * d, 0.25 + hy * 0.15, right[2] * side + dir[2] * d]);
   return still(pos, look, [0.3, 0.18]);
 }
 
