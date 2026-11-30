@@ -1,0 +1,69 @@
+/* The Construct (experiences/matrix): labels, the targeting reticle, the intro terminal, the
+   fades and the record pane's skin. Loaded with the experience's chunk only. */
+
+.cx-stage{position:absolute;inset:0;background:#000;touch-action:none;}
+.cx-stage:focus{outline:none;}
+.ow-world:has(.cx-stage){background:#000;}
+
+/* Labels: DOM, pinned to 3D anchors each frame (labels.tsx). Phosphor on black, in the theme's mono. */
+.cx-labels{position:absolute;inset:0;z-index:5;pointer-events:none;overflow:hidden;}
+.cx-label{
+  position:absolute;left:0;top:0;will-change:transform,opacity;display:flex;flex-direction:column;align-items:center;gap:1px;
+  font-family:var(--font-mono),var(--font-jp),monospace;font-size:11.5px;line-height:1.2;color:var(--fg);white-space:nowrap;
+  text-shadow:0 0 4px #000,0 0 8px #000,0 0 2px #000;letter-spacing:.02em;
+}
+.cx-label-text{max-width:170px;overflow:hidden;text-overflow:ellipsis;}
+.cx-label small{font-size:9.5px;color:var(--fg-dim);letter-spacing:.06em;}
+.cx-label-door .cx-label-text{font-size:15px;letter-spacing:.14em;text-transform:uppercase;color:var(--acc-3);text-shadow:0 0 10px rgb(from var(--acc-3) r g b / .6),0 0 4px #000;}
+.cx-label-door small{font-family:var(--font-jp),var(--font-mono),sans-serif;font-size:11px;color:var(--fg);}
+.cx-label-core .cx-label-text{font-size:20px;letter-spacing:.08em;color:var(--fg-bright);max-width:420px;text-shadow:0 0 14px rgb(from var(--acc-1) r g b / .55),0 0 4px #000;}
+.cx-label-core small{font-family:var(--font-jp),sans-serif;font-size:12px;}
+.cx-label-fact .cx-label-text{color:var(--fg-bright);}
+.cx-label-tag{color:var(--fg-faint);font-size:10.5px;letter-spacing:.08em;}
+.cx-label-slab{align-items:flex-start;padding-left:22px;}
+.cx-label-slab .cx-label-text{color:var(--fg-bright);}
+.cx-label-slab small{max-width:150px;overflow:hidden;text-overflow:ellipsis;}
+.cx-label-caption .cx-label-text{font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--acc-3);}
+.cx-label-caption small{font-family:var(--font-jp),var(--font-mono),sans-serif;}
+.cx-label-port .cx-label-text{color:var(--acc-3);letter-spacing:.08em;}
+.cx-label-badge{border:1px solid rgb(from var(--fg-dim) r g b / .5);border-radius:2px;padding:0 4px;text-transform:uppercase;}
+.cx-label-mark{color:var(--acc-3)!important;font-weight:600;}
+
+/* The reticle: four corner brackets round the aimed target's projected box. */
+.cx-reticle{position:absolute;left:0;top:0;will-change:transform,width,height;}
+.cx-reticle i{position:absolute;width:12px;height:12px;border:1.5px solid var(--acc-3);filter:drop-shadow(0 0 4px rgb(from var(--acc-3) r g b / .8));}
+.cx-reticle i:nth-child(1){left:0;top:0;border-right:0;border-bottom:0;}
+.cx-reticle i:nth-child(2){right:0;top:0;border-left:0;border-bottom:0;}
+.cx-reticle i:nth-child(3){left:0;bottom:0;border-right:0;border-top:0;}
+.cx-reticle i:nth-child(4){right:0;bottom:0;border-left:0;border-top:0;}
+
+/* The intro's terminal line, typed with a block cursor. */
+.cx-terminal{position:absolute;z-index:6;left:50%;top:44%;transform:translate(-50%,-50%);opacity:0;pointer-events:none;
+  font-family:var(--font-mono),monospace;font-size:15px;line-height:1.7;color:var(--acc-1);text-shadow:0 0 8px rgb(from var(--acc-1) r g b / .6);
+  white-space:pre;max-width:calc(100% - 2rem);}
+.cx-terminal p{margin:0;min-height:1.7em;overflow:hidden;text-overflow:ellipsis;}
+.cx-terminal p + p{color:var(--fg-dim);font-size:13px;}
+
+/* Reduced motion's cut is a 200 ms green fade; the iris opens white-green onto a new room. */
+.cx-fade{position:absolute;inset:0;z-index:7;pointer-events:none;opacity:0;background:radial-gradient(circle at 50% 50%,#021a08,#000 70%);}
+.cx-iris{--r:0%;position:absolute;inset:0;z-index:7;pointer-events:none;opacity:0;
+  background:radial-gradient(circle at 50% 50%,transparent calc(var(--r) - 18%),#d8ffe0 var(--r),rgb(from var(--acc-1) r g b / .7) calc(var(--r) + 6%),transparent calc(var(--r) + 22%));}
+
+/* The record pane: the engine's focus panel pinned beside the target (desktop), skinned as a thin
+   green frame with a scanline overlay. The content and order stay the engine's. */
+.ow-panel[data-placement="surface"] .ow-card.bp-node{
+  background:rgb(0 10 3 / .78);border:1px solid rgb(from var(--acc-3) r g b / .55);border-radius:2px;
+  box-shadow:0 0 24px rgb(from var(--acc-1) r g b / .18),inset 0 0 30px rgb(from var(--acc-1) r g b / .06);position:relative;
+}
+.ow-panel[data-placement="surface"] .ow-card.bp-node::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:repeating-linear-gradient(to bottom,rgb(from var(--acc-1) r g b / .05) 0 1px,transparent 1px 3px);
+}
+.ow-panel[data-placement="surface"]{transition:opacity .2s;}
+/* Phones: the record is the bottom sheet, skinned the same. */
+@media (max-width:720px){
+  .ow-world:has(.cx-stage) .ow-panel .ow-card.bp-node{background:rgb(0 10 3 / .9);border-color:rgb(from var(--acc-3) r g b / .5);}
+}
+@media (prefers-reduced-motion:reduce){
+  .ow-panel[data-placement="surface"]{transition:none;}
+}

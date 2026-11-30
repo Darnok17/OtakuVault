@@ -5,9 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { hubSize, personWeb, type TitleGraph } from "@/lib/title-graph";
 import { HOME, levelOf, locationQuery, parentOf, resolveLocation, sameLocation, type Location } from "@/lib/world-location";
-import { EXPERIENCES, META } from "../experiences/registry";
+import { EXPERIENCES, FALLBACK, FALLBACK_META, META } from "../experiences/registry";
 import { AudioBus, type AudioSnapshot } from "./audio/bus";
 import { Director } from "./director";
+import ExperienceBoundary from "./ExperienceBoundary";
 import { useWorldPeople } from "./entities";
 import Hud, { type Crumb } from "./hud/Hud";
 import { useWorldMarks } from "./marks";
@@ -15,7 +16,7 @@ import { flashGuard, useEffectsOn, usePrefersReducedMotion, useThemeId, type Mot
 import WorldOutline, { QuickNav } from "./outline/WorldOutline";
 import { HubCard, NodeCard, PersonCard } from "./panel/cards";
 import FocusPanel from "./panel/FocusPanel";
-import { useWorldInsets } from "./store";
+import { useWorldInsets, useWorldPanel } from "./store";
 import { publish, worldClock } from "./test-hooks";
 import { baseTier, useWorldTier, type TierView } from "./tier";
 import type { Marks, PersonView, WorldClock } from "./types";
@@ -70,8 +71,11 @@ export default function WorldShell({ graph, marks: marksPromise, actions, listHr
   // The text view: the outline instead of the scene. Without WebGL it's all there is.
   const [textChoice, setTextView] = useState(false);
   const textView = webgl === false || textChoice;
-  const Experience = themeId ? EXPERIENCES[themeId] : null;
-  const meta = themeId ? META[themeId] : null;
+  // A theme's experience that throws falls back to the web, for the rest of the visit.
+  const [failedFor, setFailedFor] = useState<string | null>(null);
+  const fellBack = themeId != null && failedFor === themeId;
+  const Experience = themeId ? (fellBack ? FALLBACK : EXPERIENCES[themeId]) : null;
+  const meta = themeId ? (fellBack ? FALLBACK_META : META[themeId]) : null;
   const drawing = !!(webgl && Experience && !textView);
 
   /* ---------- the director, the sound bus, the tier ---------- */
@@ -90,7 +94,7 @@ export default function WorldShell({ graph, marks: marksPromise, actions, listHr
 
   // The experience calls onReady after its first frame; until then the intro waits.
   const [readyFor, setReadyFor] = useState<string | null>(null);
-  const experienceKey = drawing ? themeId : null;
+  const experienceKey = drawing ? `${themeId}${fellBack ? ":web" : ""}` : null;
   const ready = experienceKey != null && readyFor === experienceKey;
   const onReady = useCallback(() => setReadyFor(experienceKey), [experienceKey]);
 
@@ -169,7 +173,9 @@ export default function WorldShell({ graph, marks: marksPromise, actions, listHr
         const r = el.getBoundingClientRect();
         if (r.height) top = Math.max(top, r.bottom - box.top);
       });
-      const el = world.querySelector<HTMLElement>(".ow-panel");
+      // A panel pinned into the scene (placement "surface") floats with it: it isn't an overlay.
+      const el = world.querySelector<HTMLElement>(".ow-panel:not([data-placement=surface])")
+        ?? (window.matchMedia("(max-width:720px)").matches ? world.querySelector<HTMLElement>(".ow-panel") : null);
       const panel = el?.getBoundingClientRect();
       // A panel spanning most of the width (the phone sheet) sits at the bottom; frame against its
       // peek height, not its expanded one or wherever a drag left it, so the web stays put.
@@ -225,11 +231,19 @@ export default function WorldShell({ graph, marks: marksPromise, actions, listHr
 
   const focusKey = `${shownLoc.hub}|${shownLoc.node}|${shownLoc.person}|${shownLoc.work}`;
 
+  // The panel's element, for an experience that pins it into its scene.
+  const setPanelEl = useWorldPanel((s) => s.setEl);
+  const hasPanel = !!hub;
+  useLayoutEffect(() => { setPanelEl(hasPanel ? panelRef.current : null); }, [hasPanel, setPanelEl]);
+  useEffect(() => () => setPanelEl(null), [setPanelEl]);
+
   return (
     <div className="ow-world" ref={worldRef} data-level={levelOf(shownLoc)} data-text={textView || undefined} onClickCapture={onClickCapture}>
       {drawing && Experience ? (
-        <Experience graph={graph} location={location} person={person} marks={marks} go={go} back={back}
-          director={director} audio={audio} tier={tier} motion={motion} flash={flashGuard} clock={clock} onReady={onReady} />
+        <ExperienceBoundary key={experienceKey} onError={() => setFailedFor(themeId)}>
+          <Experience graph={graph} location={location} person={person} marks={marks} go={go} back={back}
+            director={director} audio={audio} tier={tier} motion={motion} flash={flashGuard} clock={clock} onReady={onReady} />
+        </ExperienceBoundary>
       ) : !textView ? (
         <WorldLoading />
       ) : null}
@@ -239,7 +253,7 @@ export default function WorldShell({ graph, marks: marksPromise, actions, listHr
         sound={sound.on} onSound={() => audio.toggle()} onSkip={introPlaying ? () => director.skip() : null} />
 
       {hub && (
-        <FocusPanel focusKey={focusKey} panelRef={panelRef}>
+        <FocusPanel focusKey={focusKey} panelRef={panelRef} placement={drawing ? meta?.panel : "side"}>
           {work ? <NodeCard node={work} hub={hub} marks={marks} showId={graph.anilistId} onOpenPerson={null} />
             : node && shownLoc.person != null ? (
               <PersonCard node={node} hub={hub} state={shownPersonState} works={shownWorks} marks={marks} onBack={back} onRetry={() => loadPerson(shownLoc.person!)} />
@@ -254,7 +268,8 @@ export default function WorldShell({ graph, marks: marksPromise, actions, listHr
 
       {!textView && (
         <p className="ow-hint" aria-hidden="true">
-          {hub ? "Drag to orbit · scroll to zoom · Esc or empty space to go back" : "Click the show or a branch to dive in · drag to orbit"}
+          {meta?.hint ? (hub ? meta.hint.inside : meta.hint.overview)
+            : hub ? "Drag to orbit · scroll to zoom · Esc or empty space to go back" : "Click the show or a branch to dive in · drag to orbit"}
         </p>
       )}
 

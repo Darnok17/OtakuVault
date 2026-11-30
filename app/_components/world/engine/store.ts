@@ -24,3 +24,13 @@ export const useWorldInsets = create<WorldInsets>((set, get) => ({
     if (!was || (Object.keys(insets) as (keyof Insets)[]).some((k) => Math.abs(was[k] - insets[k]) > 4)) set({ insets });
   },
 }));
+
+// The focus panel's element while it's mounted, for an experience whose panel is placed on a 3D
+// plane (meta.panel "surface", docs/theme-worlds/PLAN.md §3.3): the experience moves it there
+// with gl/plane-surface.tsx. Phones always get the sheet, which the experience leaves alone.
+type WorldPanel = { el: HTMLElement | null; setEl: (el: HTMLElement | null) => void };
+
+export const useWorldPanel = create<WorldPanel>((set, get) => ({
+  el: null,
+  setEl: (el) => { if (get().el !== el) set({ el }); },
+}));

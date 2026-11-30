@@ -8,7 +8,11 @@ export const isPhone = () => window.matchMedia("(max-width:720px)").matches;
 // The focus panel. Desktop: a panel on the right. Phones: a bottom sheet that peeks (tag and
 // title) and expands by swipe, tap, or keyboard focus reaching anything below the fold; it goes
 // back to peeking whenever the focus moves on (focusKey changes).
-export default function FocusPanel({ focusKey, panelRef, children }: { focusKey: string; panelRef: RefObject<HTMLElement | null>; children: ReactNode }) {
+// placement "surface": on desktop the experience pins the panel to a plane in its scene
+// (gl/plane-surface.tsx); the CSS takes it out of the side position until it's placed.
+export default function FocusPanel({ focusKey, panelRef, placement = "side", children }: {
+  focusKey: string; panelRef: RefObject<HTMLElement | null>; placement?: "side" | "sheet" | "surface"; children: ReactNode;
+}) {
   const [sheet, setSheet] = useState({ key: focusKey, open: false });
   const sheetOpen = sheet.key === focusKey && sheet.open;
   const setSheetOpen = (open: boolean) => setSheet({ key: focusKey, open });
@@ -54,7 +58,7 @@ export default function FocusPanel({ focusKey, panelRef, children }: { focusKey:
   };
 
   return (
-    <aside className="ow-panel" ref={panelRef} data-sheet={sheetOpen ? "open" : "peek"} aria-label="Details"
+    <aside className="ow-panel" ref={panelRef} data-sheet={sheetOpen ? "open" : "peek"} data-placement={placement} aria-label="Details"
       onKeyDown={onSheetKey} onFocus={(e) => { if (e.target !== handleRef.current && !sheetOpen && isPhone()) setSheetOpen(true); }}>
       <button type="button" className="ow-sheet-handle" ref={handleRef} aria-expanded={sheetOpen} aria-controls="ow-sheet-body"
         aria-label={sheetOpen ? "Collapse details" : "Expand details"}
