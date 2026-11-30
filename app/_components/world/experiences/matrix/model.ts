@@ -274,7 +274,9 @@ export function placeFor(model: ConstructModel, loc: Location, chamber: ChamberM
     return { space: "person", station: w ? focusStation(w, 2.4, toward(w, chamber.station), model.phone) : chamber.station, targets: chamber.targets, fog: FOG.chamber };
   }
   const t = loc.node ? room.targets.find((x) => x.id === loc.node) : null;
-  const back = room.kind === "adjacent" ? 4.2 : room.kind === "source" ? 2.6 : 3;
+  // The Relay's transmitters stand close in a ring: framed a step farther off, a focused one
+  // doesn't fill the view with its neighbours pressing in.
+  const back = room.kind === "adjacent" ? 4.2 : room.kind === "source" ? 2.6 : room.kind === "relay" ? 3.8 : 3;
   return { space: room.hub, station: t ? focusStation(t, back, toward(t, room.station), model.phone) : room.station, targets: room.targets, fog: space.fog };
 }
 

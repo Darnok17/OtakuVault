@@ -27,10 +27,9 @@ export class Rig {
   // The intro's pull-back: 1 is the station, 0 a close look at the monolith.
   pull = 1;
 
-  // directed: the flight belongs to a director timeline, and ends when the director is idle again
-  // (the engine owns those timelines' completion callbacks, so the frame loop checks instead).
-  directed = false;
-  fly(f: Flight | null, directed = false) { this.flight = f; this.directed = !!f && directed; }
+  // A flight ends when its timeline does (the director's timelines end theirs in onComplete /
+  // onReverseComplete, which the engine leaves to the experience).
+  fly(f: Flight | null) { this.flight = f; }
   setHold(on: boolean) { this.hold = on; }
   setPull(v: number) { this.pull = v; }
 
@@ -59,6 +58,7 @@ export class Rig {
   }
 
   move(delta: number) { this.dolly = Math.min(1, Math.max(0, this.dolly + delta)); }
+  setDolly(v: number) { this.dolly = Math.min(1, Math.max(0, v)); }
 
   private readonly goal = { pos: new Vector3(), look: new Vector3() };
 

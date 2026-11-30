@@ -67,3 +67,19 @@
 @media (prefers-reduced-motion:reduce){
   .ow-panel[data-placement="surface"]{transition:none;}
 }
+
+/* The record decoding (record.ts): while a line decodes, its real text stays in place but
+   transparent (screen readers, selection and copy read it as it is), and an aria-hidden overlay
+   types over it in the line's own colour. */
+.ow-panel [data-cx-dec]{position:relative;}
+.ow-panel [data-cx-dec],.ow-panel [data-cx-dec] *:not(.cx-dec){color:transparent!important;text-shadow:none!important;}
+.ow-panel .cx-dec{position:absolute;inset:0;overflow:hidden;pointer-events:none;white-space:inherit;font:inherit;letter-spacing:inherit;text-align:inherit;}
+
+/* Spoilers in a record are redacted blocks you click to decrypt; the button's own words stay its
+   accessible name. */
+.ow-world:has(.cx-stage) .ow-spoiler:not(.is-open){font-size:0;letter-spacing:0;background:none;border:0;padding:0 2px;cursor:pointer;}
+.ow-world:has(.cx-stage) .ow-spoiler:not(.is-open)::before{
+  content:"[REDACTED ▒▒▒]" / "";font:600 11.5px/1.4 var(--font-mono),monospace;letter-spacing:.06em;color:var(--acc-3);
+  background:rgb(from var(--acc-1) r g b / .12);padding:0 3px;
+}
+.ow-world:has(.cx-stage) .ow-spoiler:not(.is-open):hover::before,.ow-world:has(.cx-stage) .ow-spoiler:not(.is-open):focus-visible::before{background:rgb(from var(--acc-1) r g b / .3);}

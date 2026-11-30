@@ -74,8 +74,10 @@ void main() {
   float g = vGlyph < 0.0 ? 0.0 : glyphAt(vGlyph, vUv);
   float shimmer = 0.92 + 0.08 * sin(uTime * 3.0 + vLum * 40.0);
   // A faint backing fill makes the picture read at a glance; the glyphs carry the detail.
-  float back = pow(vLum, 1.3) * 0.5 * vSettled;
-  float a = (back + g * (0.15 + vLum * 1.2)) * shimmer * vFog * uDim;
+  // The tones are steep on purpose (dark stays dark): it's the contrast that makes a cover
+  // recognisable from across the atrium.
+  float back = pow(vLum, 1.7) * 0.6 * vSettled;
+  float a = (back + g * (0.08 + vLum * 1.25)) * shimmer * vFog * uDim;
   if (a < 0.003) discard;
   vec3 col = mix(vColor, uHead, smoothstep(0.82, 1.0, vLum) * 0.5) * (1.0 + uHot * 0.5);
   gl_FragColor = linearToOutputTexel(vec4(col, a));

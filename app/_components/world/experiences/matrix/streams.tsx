@@ -13,7 +13,7 @@ import { GLSL_COMMON, type Shared } from "./shared";
 // The Relay's data streams (matrix.md "Data streams"): a curved tube from each voice actor to each
 // character they voice, carrying packets of glyphs from that language's own glyph set (katakana
 // for Japanese, Latin for English, Hangul, Cyrillic…). The actor in focus brightens their streams
-// and their packets run faster. Low tier: plain lines, no packets.
+// and their packets run faster, and the others' step back. Low tier: plain lines, no packets.
 
 export type StreamSpec = { from: string; to: string; points: [number, number, number][]; set: GlyphSet };
 const SAMPLES = 32;
@@ -31,7 +31,8 @@ void main() {
   vHot = abs(aOwner - uHot) < 0.5 ? 1.0 : 0.0;
   vU = uv.x;
   vec4 mv = viewMatrix * modelMatrix * vec4(position, 1.0);
-  vFog = fogOf(-mv.z) * uLit;
+  // With an actor in focus, everyone else's streams step back.
+  vFog = fogOf(-mv.z) * uLit * (uHot >= 0.0 && vHot < 0.5 ? 0.3 : 1.0);
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -74,7 +75,8 @@ void main() {
   vGlyph = aPacket.z + floor(hash11(aPacket.y * 31.0 + floor(uTime * 4.0 + aPacket.y * 9.0)) * aPacket.w);
   vec4 mv = viewMatrix * vec4(p, 1.0);
   mv.xy += position.xy * (0.17 + hot * 0.06);
-  vA = fogOf(-mv.z) * (0.45 + hot * 0.7) * smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.9, t) * uLit;
+  float calm = uHot >= 0.0 && hot < 0.5 ? 0.25 : 1.0;
+  vA = fogOf(-mv.z) * (0.45 + hot * 0.7) * smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.9, t) * uLit * calm;
   gl_Position = projectionMatrix * mv;
 }`;
 

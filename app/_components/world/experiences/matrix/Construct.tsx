@@ -5,14 +5,17 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bloom, ChromaticAberration, EffectComposer, Noise, Vignette } from "@react-three/postprocessing";
 import { BlendFunction } from "postprocessing";
 import { Euler, Matrix4, PerspectiveCamera, Quaternion, Vector2, Vector3 } from "three";
-import { MONOLITH_CENTER, blockAt, neighbor, stationPose, type Dir, type V3 } from "@/lib/construct-layout";
+import { MONOLITH_CENTER, blockAt, neighbor, railStops, snapStop, stationPose, type Dir, type Target, type V3 } from "@/lib/construct-layout";
+import { HOLO_POINTS, type HoloCloud } from "@/lib/construct-hologram";
 import { MOSAIC } from "@/lib/construct-mosaic";
+import { RateMeter } from "@/lib/construct-sound";
 import { PHONE_WIDTH } from "@/lib/title-graph-layout";
 import type { Location } from "@/lib/world-location";
 import type { Transition } from "@/lib/world-director";
 import { gsap } from "../../engine/gsap-plugins";
 import { markFraction, markGlyphs } from "../../engine/list-marks";
 import { useWorldHover, useWorldPanel } from "../../engine/store";
+import { TEST_HOOKS, metric } from "../../engine/test-hooks";
 import type { ExperienceProps } from "../../engine/types";
 import Governor from "../../gl/governor";
 import PlaneSurface, { type PlanePlace } from "../../gl/plane-surface";
@@ -20,14 +23,17 @@ import type { SceneTheme } from "../../gl/scene-theme";
 import WorldStats from "../../gl/stats";
 import { Dissolve, Floor, makeDissolve } from "./fx";
 import Glow, { type GlowLook } from "./glow";
+import Hologram, { holoCloud, makeHolo, type HoloPlace } from "./hologram";
 import type { GlyphAtlas } from "./glyphs";
 import Images, { type ImageLook } from "./images";
 import Labels, { type LabelFrame, type LabelSync } from "./labels";
 import { buildChamber, buildModel, hubOf, personOf, placeFor, readoutTargets, type ChamberModel, type ConstructModel, type GlowItem, type ImageItem, type LabelSpec, type Place } from "./model";
 import Monolith, { makeMonolith } from "./monolith";
 import Rain, { makeRain } from "./rain";
+import { useRecordDecode } from "./record";
 import { Rig, flightPath } from "./rig";
 import { ImageAtlas, makeShared, palette, put, type Shared } from "./shared";
+import { ConstructSound } from "./sound";
 import Streams, { makeStreams } from "./streams";
 
 // The Construct (docs/theme-worlds/themes/matrix.md): the Matrix theme's world. A boundless black
@@ -58,10 +64,12 @@ type Live = {
   coreLit: number;
   paneLit: number;
   flying: boolean;
+  holo: string | null; // the target whose dormant placeholder a materialized hologram replaces
+  billboard: boolean; // the low tier: holograms are portrait billboards, not points
 };
 
 export default function Construct(props: ExperienceProps & { theme: SceneTheme; atlas: GlyphAtlas }) {
-  const { graph, location, person, marks, go, back, director, tier, motion, flash, clock, onReady, theme, atlas } = props;
+  const { graph, location, person, marks, go, back, director, audio, tier, motion, flash, clock, onReady, theme, atlas } = props;
   const phone = useSyncExternalStore(subscribePhone, isPhoneNow, () => false);
   const model = useMemo(() => buildModel(graph, phone), [graph, phone]);
   const chamber = useMemo(() => (location.hub && location.node && location.person != null && person?.works
@@ -70,6 +78,33 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
   const reduced = motion.reduced;
   const tierName = tier.tier === "none" ? "low" : tier.tier;
   const low = tierName === "low";
+
+  // The hologram standing now (matrix.md "Holograms"): the open character in the Memory Hall, or
+  // the open role in a voice actor's side chamber, as a point cloud: 20k points on high, 6k on mid
+  // and every phone, fewer once the governor steps quality down. The low tier keeps the
+  // scanline-shaded portrait billboard (images.tsx) instead.
+  const holoTier = low ? null : phone || tierName === "mid" ? "mid" : "high";
+  const holoBudget = holoTier ? Math.round(HOLO_POINTS[holoTier] * (tier.quality >= 1 ? 0.6 : 1)) : 0;
+  const { hub: lHub, node: lNode, person: lPerson, work: lWork } = location;
+  const holoAt = useMemo(() => {
+    let t: Target | undefined;
+    if (lHub === "characters" && lNode && lPerson == null) t = model.rooms.characters?.targets.find((x) => x.id === lNode);
+    else if (lHub === "cast" && lPerson != null && lWork && chamber) t = chamber.targets.find((x) => x.id === lWork);
+    if (!t?.node?.image) return null;
+    const base: V3 = [t.pos[0], t.pos[1] - t.half[1], t.pos[2]];
+    const cam = stationPose(place.station).pos;
+    const at: HoloPlace = { base, height: t.half[1] * 2, rest: Math.atan2(cam[0] - base[0], cam[2] - base[2]) };
+    return { id: t.id, url: t.node.image, place: at, center: t.pos };
+  }, [lHub, lNode, lPerson, lWork, model, chamber, place.station]);
+  const holoKey = holoAt && holoTier ? `${holoAt.id}|${holoAt.url}|${holoTier}|${holoBudget}` : null;
+  const [cloud, setCloud] = useState<{ key: string; cloud: HoloCloud } | null>(null);
+  useEffect(() => {
+    if (!holoAt || !holoTier || !holoKey) return;
+    let alive = true;
+    holoCloud(holoAt.url, holoTier, holoBudget).then((c) => { if (alive) setCloud({ key: holoKey, cloud: c }); }, () => {});
+    return () => { alive = false; };
+  }, [holoAt, holoTier, holoBudget, holoKey]);
+  const holoNow = cloud && cloud.key === holoKey ? cloud.cloud : null;
 
   // Shared GL state, made once.
   const [pal] = useState(() => palette(theme));
@@ -85,6 +120,9 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
   const [rig] = useState(() => new Rig());
   // The rain's speed, integrated in the frame loop so speeding up never jumps the columns.
   const [speed] = useState(() => ({ value: 1 }));
+  const [holo] = useState(makeHolo);
+  const [sound] = useState(() => new ConstructSound(audio));
+  useEffect(() => () => sound.dispose(), [sound]);
   const glyphTint = useMemo(() => new Vector3(pal.glyph.r, pal.glyph.g, pal.glyph.b), [pal]);
 
   // Images: everything in the model in one atlas, the open chamber's in its own.
@@ -100,15 +138,28 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
   useEffect(() => { if (chamber) atlasChamber.load(chamber.images.map((i) => i.url)); }, [chamber, atlasChamber]);
 
   // Everything the frame loop and the timelines read, current as of the last commit.
-  const live = useRef<Live>({ location, place, model, chamber, marks, reduced, frozen: clock.frozen, doorLit: 1, coreLit: 1, paneLit: 0, flying: false });
+  const live = useRef<Live>({ location, place, model, chamber, marks, reduced, frozen: clock.frozen, doorLit: 1, coreLit: 1, paneLit: 0, flying: false, holo: null, billboard: false });
   useLayoutEffect(() => {
     const l = live.current;
     l.location = location; l.place = place; l.model = model; l.chamber = chamber; l.marks = marks; l.reduced = reduced; l.frozen = clock.frozen;
+    l.billboard = low;
     rig.setStation(placeKey(location) + (chamber ? "+c" : ""), place.station);
-  }, [location, place, model, chamber, marks, reduced, clock.frozen, rig]);
+  }, [location, place, model, chamber, marks, reduced, clock.frozen, rig, low]);
 
   const setHovered = useWorldHover((s) => s.setHovered);
   const camRef = useRef<PerspectiveCamera | null>(null);
+
+  // Aiming at something: a soft blip pitched by its weight (mains higher), and in the Memory
+  // Hall the character's point cloud starts sampling, so opening it is instant.
+  const weights = useMemo(() => new Map(graph.hubs.flatMap((h) => h.nodes.map((n) => [n.id, n.weight] as const))), [graph]);
+  const images = useMemo(() => new Map(graph.hubs.flatMap((h) => h.nodes.map((n) => [n.id, n.image] as const))), [graph]);
+  useEffect(() => useWorldHover.subscribe((st, prev) => {
+    const id = st.hovered;
+    if (!id || id === prev.hovered) return;
+    sound.blip(id === "core" ? 1 : id.startsWith("hub:") ? 0.55 : weights.get(id) ?? 0.4);
+    const url = images.get(id);
+    if (url && holoTier && id.startsWith("char:")) holoCloud(url, holoTier, holoBudget).catch(() => {});
+  }), [sound, weights, images, holoTier, holoBudget]);
   const labelSync: LabelSync = useRef(null);
 
   /* ---------- what each thing looks like now ---------- */
@@ -132,7 +183,9 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     const isHot = hot === base;
     let lit = it.lit, fill = 0, wire = false;
     if (it.mode === "holo") {
-      lit = sel ? 1 : isHot ? Math.max(it.lit, 0.6) : it.lit;
+      // Opened, it lights into the portrait billboard only on the low tier; elsewhere it stays
+      // dormant until the point hologram replaces it.
+      lit = sel ? (l.billboard ? 1 : Math.max(it.lit, 0.3)) : isHot ? Math.max(it.lit, 0.6) : it.lit;
       // A voice actor in focus lights the characters they voice.
       const va = hot ?? l.location.node;
       if (va && hubNodeLinks.get(va)?.includes(it.id)) lit = Math.max(lit, 0.75);
@@ -146,8 +199,12 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       fill = m ? markFraction(m) : 0;
     }
     const someone = l.location.node != null && it.space === (l.location.hub ?? "");
-    return { lit: sel ? Math.max(lit, 1) : someone && !isHot ? lit * 0.6 : lit, hot: isHot ? 1 : 0, fill, wire };
-  }, [hubNodeLinks, markOfNode, graph.anilistId]);
+    // The point hologram takes over from its placeholder as it builds.
+    const hide = it.mode === "holo" && l.holo === it.id ? Math.min(1, holo.uBuild.value * 3) : 0;
+    // In the Relay, a voice actor in focus stands alone: the transmitters round them step well back.
+    const step = it.mode === "panel" && it.space === "cast" ? 0.3 : 0.6;
+    return { lit: sel && it.mode !== "holo" ? Math.max(lit, 1) : someone && !isHot && !sel ? lit * step : lit, hot: isHot ? 1 : 0, fill, wire, hide };
+  }, [hubNodeLinks, markOfNode, graph.anilistId, holo]);
 
   const volFill = useMemo(() => {
     const m = marks?.[graph.anilistId];
@@ -202,7 +259,9 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
         return loc.node && loc.node !== spec.id && hot !== spec.id ? 0.45 : 1;
       }
       if (spec.kind === "caption") return 0.8;
-      return loc.node || loc.work ? (spec.id === loc.node || spec.id === loc.work || spec.id === hot ? 1 : 0.45) : 1;
+      // A voice actor in focus: the ring's other names fall well back (they crowd the close-up).
+      const others = spec.space === "cast" && loc.person == null ? 0.18 : 0.45;
+      return loc.node || loc.work ? (spec.id === loc.node || spec.id === loc.work || spec.id === hot ? 1 : others) : 1;
     };
     f.posOf = (spec) => {
       const b = blocks.get(spec.id);
@@ -268,10 +327,10 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     go({ hub: loc.hub, node: id, person: null, work: null });
   }, [go, graph]);
 
-  const down = useRef<{ x: number; y: number; id: number; moved: boolean; touch: boolean; lx: number; ly: number } | null>(null);
+  const down = useRef<{ x: number; y: number; id: number; moved: boolean; touch: boolean; lx: number; ly: number; t: number; v: number } | null>(null);
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    down.current = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId, moved: false, touch: e.pointerType !== "mouse" };
+    down.current = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId, moved: false, touch: e.pointerType !== "mouse", t: e.timeStamp, v: 0 };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const railDir = useCallback(() => {
@@ -296,8 +355,13 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
         d.lx = e.clientX; d.ly = e.clientY;
         const rail = d.touch ? railDir() : null;
         // Touch drags along the rail (and swipes up the shaft); a mouse drag turns the head.
-        if (rail) rig.move(-(mx * rail.x + my * rail.y) / rail.px * 1.4);
-        else rig.turn(-mx * 0.003, -my * 0.003);
+        if (rail) {
+          const dd = -(mx * rail.x + my * rail.y) / rail.px * 1.4;
+          rig.move(dd);
+          const dt = Math.max(0.008, (e.timeStamp - d.t) / 1000);
+          d.v = d.v * 0.6 + (dd / dt) * 0.4; // dolly per second, smoothed, for the flick
+        } else rig.turn(-mx * 0.003, -my * 0.003);
+        d.t = e.timeStamp;
       }
       return;
     }
@@ -312,11 +376,37 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = down.current;
     down.current = null;
+    if (d && d.id === e.pointerId && d.moved && d.touch) { swiped(d, e.clientX - d.x, e.clientY - d.y); return; }
     if (!d || d.id !== e.pointerId || d.moved) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const id = pick(e.clientX - rect.left, e.clientY - rect.top);
     if (id) activate(id);
     else back(); // clicking empty space surfaces, as everywhere
+  };
+  // Phones (matrix.md "Phone"): the atrium is an elevator and the Memory Hall a carousel. A swipe
+  // settles on the nearest floor or pedestal (a flick goes on to the next) and aims it, so a tap
+  // enters; with a character open, a sideways swipe walks to the next pedestal and the hologram
+  // follows.
+  const swiped = (d: { v: number }, dx: number, dy: number) => {
+    const l = live.current;
+    if (!l.model.phone) return;
+    const loc = l.location;
+    const hall = l.model.rooms.characters;
+    if (loc.hub === "characters" && loc.node && loc.person == null && hall && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      const i = hall.targets.findIndex((t) => t.id === loc.node);
+      const next = hall.targets[i + (dx < 0 ? 1 : -1)];
+      if (next) { activate(next.id); setHovered(next.id); }
+      return;
+    }
+    let stops: { at: V3[]; ids: string[] } | null = null;
+    if (!loc.hub) stops = { at: [MONOLITH_CENTER, ...l.model.atrium.doors.map((x) => x.pos)], ids: ["core", ...l.model.atrium.doors.map((x) => x.target.id)] };
+    else if (loc.hub === "characters" && !loc.node && hall) stops = { at: hall.targets.map((t) => t.pos), ids: hall.targets.map((t) => t.id) };
+    if (!stops) return;
+    const at = railStops(l.place.station, stops.at);
+    const i = snapStop(at, rig.dolly, d.v);
+    if (i < 0) return;
+    rig.setDolly(at[i]);
+    setHovered(stops.ids[i]);
   };
   const onWheel = useCallback((e: WheelEvent) => { e.preventDefault(); rig.move(e.deltaY * 0.0012); }, [rig]);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -453,18 +543,84 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
 
   /* ---------- the director's timelines ---------- */
 
+  // Glitch bands, on the hologram standing (once it's built) or else the monolith: every one is
+  // asked of the photosensitivity guard (at most three a second, one key for all of them), and
+  // every one drawn is counted, so the rate is measured, not just enforced
+  // (window.__world.metrics.glitch in dev and test builds).
   const runGlitch = useRef<(burst?: boolean) => void>(() => {});
+  const glitches = useRef({ meter: new RateMeter(), attempts: 0 });
   useEffect(() => {
     runGlitch.current = () => {
-      // A glitch band across the monolith: rate-limited through the photosensitivity guard.
-      if (live.current.reduced || !flash.limit("cx-glitch", 3)) return;
+      const g = glitches.current;
+      g.attempts++;
+      const report = () => metric("glitch", { attempts: g.attempts, drawn: g.meter.total, maxPerSecond: g.meter.max });
+      if (live.current.reduced || !flash.limit("cx-glitch", 3)) { report(); return; }
       const grant = flash.flash({ area: 0.03, contrast: 0.25 });
-      if (!grant.ok) return;
-      const y = Math.random();
-      mono.uGlitch.value.set(y, 0.015 + Math.random() * 0.03, (Math.random() - 0.5) * 0.25 * Math.min(1, grant.contrast * 4));
-      setTimeout(() => mono.uGlitch.value.set(0, 0, 0), 90 + Math.random() * 60);
+      if (!grant.ok) { report(); return; }
+      g.meter.note(performance.now());
+      report();
+      const onHolo = live.current.holo != null && holo.uBuild.value > 0.98;
+      const band = onHolo ? holo.uGlitch.value : mono.uGlitch.value;
+      band.set(Math.random(), (onHolo ? 0.01 : 0.015) + Math.random() * 0.03, (Math.random() - 0.5) * (onHolo ? 0.12 : 0.25) * Math.min(1, grant.contrast * 4));
+      setTimeout(() => band.set(0, 0, 0), 90 + Math.random() * 60);
     };
-  }, [flash, mono]);
+  }, [flash, mono, holo]);
+  // A test hook: ?worldglitch=stress asks for a band twenty times a second, to show the guard
+  // holding the drawn rate at three.
+  const [stress] = useState(() => testParam("worldglitch") === "stress");
+  // And ?worldwow=<seconds> holds the wow moment at that time, for reproducible frames of it.
+  const [wowAt] = useState(() => { const v = Number(testParam("worldwow") ?? NaN); return Number.isFinite(v) ? v : null; });
+  useEffect(() => {
+    if (!stress) return;
+    const id = setInterval(() => runGlitch.current(), 50);
+    return () => clearInterval(id);
+  }, [stress]);
+
+  // The wow moment (matrix.md): a character opened in the Memory Hall. The rain round the
+  // pedestal stops mid-fall, the nearest glyphs are pulled sideways into the projector beam, the
+  // cone blooms on, and the glyphs burst into points that build the figure bottom to top along
+  // the scanlines while rays flicker from the base and it turns slightly toward you. (Its record
+  // decodes beside it: ./record.ts.) Under reduced motion it is simply there, still.
+  useEffect(() => {
+    if (!holoNow || !holoAt) return;
+    const l = live.current;
+    l.holo = holoAt.id;
+    metric("hologram", { id: holoAt.id, points: holoNow.count, tier: holoTier });
+    const tl = gsap.timeline();
+    if (l.reduced) {
+      put(holo.uBuild, 1); put(holo.uCone, 1); put(holo.uRays, 1); put(holo.turn, 0);
+      return () => { tl.kill(); l.holo = null; };
+    }
+    put(holo.uBuild, 0); put(holo.uCone, 0); put(holo.uRays, 0); put(holo.turn, -0.38);
+    const at = wowAt != null ? 0 : director.isBusy() ? 0.3 : 0.05;
+    const BUILD = 1.9;
+    // 1. The rain stops round the pedestal...
+    tl.call(() => {
+      rain.uHalt.value.set(holoAt.center[0], holoAt.center[1], holoAt.center[2], phone ? 2.6 : 3.4);
+      put(rain.uHaltFall, rain.uFall.value);
+      put(rain.uHaltY, rig.pos.y);
+    }, [], at)
+      .fromTo(rain.uHaltAmt, { value: 0 }, { value: 1, duration: 0.22, ease: "power2.out" }, at)
+      // 2. ...its nearest glyphs are drawn into the beam...
+      .fromTo(rain.uPull, { value: 0 }, { value: 1, duration: 0.95, ease: "power2.in" }, at + 0.15);
+    // 3. ...the cone blooms on (as bright as the guard allows)...
+    const grant = flash.flash({ area: 0.06, contrast: 0.35 });
+    tl.to(holo.uCone, { value: grant.ok ? 1 : 0.6, duration: 0.4, ease: "power2.out" }, at + 0.45)
+      // 4. ...and the figure builds from the base up, rays flickering, turning toward you.
+      .call(() => sound.materialize(BUILD), [], at + 0.6)
+      .to(holo.uBuild, { value: 1, duration: BUILD, ease: "power1.inOut" }, at + 0.6)
+      .to(holo.uRays, { value: 1, duration: 0.3 }, at + 0.7)
+      .to(holo.turn, { value: 0, duration: 1.7, ease: "power2.out" }, at + 0.8)
+      // 5. The rain lets go.
+      .to(rain.uHaltAmt, { value: 0, duration: 1.4, ease: "power1.inOut" }, at + 0.6 + BUILD + 0.3)
+      .set(rain.uPull, { value: 0 });
+    if (wowAt != null) tl.pause(wowAt);
+    return () => {
+      tl.kill();
+      put(rain.uHaltAmt, 0); put(rain.uPull, 0);
+      l.holo = null;
+    };
+  }, [holoNow, holoAt, holoTier, holo, rain, rig, flash, sound, director, phone, wowAt]);
 
   useEffect(() => {
     const fade = (tl: gsap.core.Timeline, at: number, cut: () => void) => {
@@ -494,8 +650,10 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       const tl = gsap.timeline();
       if (t.reduced) {
         rig.setHold(true);
-        // The hold ends at the cut, or when the director is idle again (a skip, a reversal).
+        // The hold ends at the cut, or with the timeline (a skip, a reversal).
         fade(tl, 0, () => { rig.setHold(false); rig.snap(); mark("reveal"); });
+        const unhold = () => rig.setHold(false);
+        tl.eventCallback("onComplete", unhold).eventCallback("onReverseComplete", unhold);
         return tl;
       }
       const from = t.from ? placeFor(l.model, t.from, l.chamber) : l.place;
@@ -531,14 +689,18 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
         }
       }
       const f = flightPath(rig.pos, rig.look, via, dest);
-      rig.fly(f, true);
+      rig.fly(f);
       l.flying = true;
       tl.to(f, { t: 1, duration: dur, ease: via.length ? "power2.inOut" : "power3.out" }, 0);
       if (streak) { rainBurst(tl, 0, dur, up); tl.call(() => runGlitch.current(true), [], dur * 0.4); }
       if (iris) irisAt(tl, dur * 0.78);
+      // Dive: a downward filter sweep and a bass drop as the iris opens; surfacing, the reverse.
+      if (streak) sound.sweep(up ? "up" : "down", dur, dur * 0.78);
       tl.call(() => mark("reveal"), [], dur * (via.length ? 0.8 : 0.6));
-      // The flight ends on its station's rest pose; the frame loop hands back to the station once
-      // the director is idle (the engine owns this timeline's completion callbacks).
+      // The flight lands on its station's rest pose, and the station takes over (played back
+      // to its start, it hands back to the station it left).
+      const land = () => { rig.fly(null); live.current.flying = false; };
+      tl.eventCallback("onComplete", land).eventCallback("onReverseComplete", land);
       return tl;
     };
 
@@ -565,6 +727,8 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       }
       const full = t.intro === "full";
       const k = full ? 1 : 1 / 3;
+      // Arriving from another world (the short intro): the resolve chord.
+      if (!full) tl.call(() => sound.resolve(), [], 0.25);
       // Start: black, the camera close in front of the monolith.
       put(mono.uAssemble, 0); put(rain.uAlpha, 0); l.doorLit = 0; l.coreLit = 0; rig.setPull(atCore ? 0 : 1);
       if (!atCore) rig.snap();
@@ -614,6 +778,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       }
       // The whole room dissolves into falling glyphs; the next world assembles from the same rain.
       du.capture.request();
+      sound.whoosh(1.2);
       tl.to(du.uDissolve, { value: 1, duration: 1.15, ease: "power1.in" }, 0.05);
       tl.to(speed, { value: 4, duration: 1, ease: "power2.in" }, 0);
       return tl;
@@ -625,11 +790,15 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       director.register("cross-title", (t) => cross(t)),
     ];
     return () => offs.forEach((o) => o());
-  }, [director, rig, rain, mono, du, flash, terminal, graph.romaji, speed]);
+  }, [director, rig, rain, mono, du, flash, terminal, graph.romaji, speed, sound]);
 
   /* ---------- the panel, pinned beside the target ---------- */
 
   const panelEl = useWorldPanel((s) => s.el);
+  // The record decodes as it's revealed (./record.ts), to the typing sound, ambience ducked.
+  const revealed = useSyncExternalStore(director.subscribe, director.revealed, () => null);
+  const onTyping = useCallback((chars: number, duration: number) => sound.typing(chars, duration), [sound]);
+  useRecordDecode({ panel: panelEl, revealKey: revealed ? placeKey(revealed) : "", reduced, phone, onTyping });
   const panePlace = useCallback((): PlanePlace | null => {
     const cam = camRef.current;
     const l = live.current;
@@ -662,7 +831,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
   return (
     <div className="cx-stage" ref={wrapRef} tabIndex={-1} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
       onPointerCancel={() => { down.current = null; }} onPointerLeave={() => { if (useWorldHover.getState().hovered && !down.current) setHovered(null); }}>
-      <Canvas className="ow-canvas cx-canvas" dpr={[1, tier.dpr]} flat
+      <Canvas className="ow-canvas cx-canvas" dpr={[1, phone ? Math.min(tier.dpr, 1.25) : tier.dpr]} flat
         camera={{ fov: FOV, near: 0.1, far: 400, position: [0, 3, 22] }}
         gl={{ antialias: !low, powerPreference: "high-performance", alpha: false }}
         onCreated={({ gl }) => gl.setClearColor(0x000000, 1)}>
@@ -675,9 +844,12 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
         <Glow items={model.glows} shared={shared} look={glowLook} time={time} />
         <Images items={model.images} atlas={atlasWorld} shared={shared} look={imageLook} />
         {chamber && <Images items={chamber.images} atlas={atlasChamber} shared={shared} look={imageLook} />}
+        {holoNow && holoAt && (
+          <Hologram key={holoKey} cloud={holoNow} place={holoAt.place} shared={shared} holo={holo} still={reduced} fov={FOV} />
+        )}
         <Streams streams={model.streams} owners={owners} atlas={atlas} shared={shared} su={su} plain={low} />
         <Dissolve shared={shared} du={du} />
-        <Driver liveRef={live} director={director} rig={rig} shared={shared} rain={rain} speed={speed} su={su} owners={owners} mono={mono}
+        <Driver liveRef={live} rig={rig} shared={shared} rain={rain} speed={speed} su={su} owners={owners} mono={mono} sound={sound} phone={phone}
           syncRef={labelSync} frameRef={labelFrame} glitchRef={runGlitch} ready={sampled} onReady={onReady} />
         <PlaneSurface el={panelEl} place={panePlace} enabled={!phone && !!location.hub} />
         <Post tier={tierName} quality={quality} fx={motion.fx} reduced={reduced} />
@@ -690,6 +862,12 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       <div className="cx-iris" ref={irisRef} aria-hidden="true" />
     </div>
   );
+}
+
+// A test hook's URL parameter (dev and test builds only; null otherwise).
+function testParam(name: string): string | null {
+  if (!TEST_HOOKS || typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get(name);
 }
 
 function CameraGrab({ camRef }: { camRef: React.RefObject<PerspectiveCamera | null> }) {
@@ -717,9 +895,9 @@ function Post({ tier, quality, fx, reduced }: { tier: "high" | "mid" | "low"; qu
 
 // The frame loop: the clock, the rain's fall, the camera, fog, the streams' focus, the
 // ambient glitch and the labels. Mounted after everything that moves.
-function Driver({ liveRef, director, rig, shared, rain, speed, su, owners, mono, syncRef, frameRef, glitchRef, ready, onReady }: {
-  liveRef: React.RefObject<Live>; director: ExperienceProps["director"]; rig: Rig; shared: Shared; rain: ReturnType<typeof makeRain>; speed: { value: number };
-  su: ReturnType<typeof makeStreams>; owners: string[]; mono: ReturnType<typeof makeMonolith>;
+function Driver({ liveRef, rig, shared, rain, speed, su, owners, mono, sound, phone, syncRef, frameRef, glitchRef, ready, onReady }: {
+  liveRef: React.RefObject<Live>; rig: Rig; shared: Shared; rain: ReturnType<typeof makeRain>; speed: { value: number };
+  su: ReturnType<typeof makeStreams>; owners: string[]; mono: ReturnType<typeof makeMonolith>; sound: ConstructSound; phone: boolean;
   syncRef: LabelSync; frameRef: React.RefObject<LabelFrame>; glitchRef: React.RefObject<(burst?: boolean) => void>;
   ready: boolean; onReady: () => void;
 }) {
@@ -740,12 +918,10 @@ function Driver({ liveRef, director, rig, shared, rain, speed, su, owners, mono,
     const fogGoal = l.place.fog;
     put(shared.uFog, shared.uFog.value + (fogGoal - shared.uFog.value) * Math.min(1, dt * 3));
     const cam = state.camera as PerspectiveCamera;
-    if (!director.isBusy()) {
-      if (rig.directed) rig.fly(null);
-      if (rig.hold) rig.setHold(false);
-    }
     l.flying = rig.flight != null;
     rig.update(cam, dt, l.reduced, close);
+    // The listener rides the camera; the rain's clicks follow the rain.
+    sound.frame(cam, speed.value, frozen == null && !l.reduced && rain.uAlpha.value > 0.5, phone);
     // The monolith dims while a room is open (it's far off anyway), and lights on hover.
     const hot = useWorldHover.getState().hovered;
     put(mono.uHot, mono.uHot.value + ((hot === "core" ? 1 : 0) - mono.uHot.value) * Math.min(1, dt * 8));
@@ -768,3 +944,4 @@ function Driver({ liveRef, director, rig, shared, rain, speed, su, owners, mono,
   });
   return null;
 }
+
