@@ -43,7 +43,24 @@ export function sampleMosaic(pixels: ArrayLike<number>, w: number, h: number, co
     }
   }
   stretch(lum);
+  sharpen(lum, cols, rows);
   return { cols, rows, lum, rgb };
+}
+
+// Local contrast, in place: each cell pushed away from its neighbourhood's mean (an unsharp mask
+// over about three cells), then a gamma that sinks the darks. At a glance a mosaic reads by its
+// big shapes and their edges; a pale, busy cover (Frieren's sky, a novel's crowded art) otherwise
+// flattens into an even green.
+export function sharpen(lum: Float32Array, cols: number, rows: number, amount = 0.9, radius = 3, gamma = 1.25) {
+  const mean = new Float32Array(lum.length);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    let s = 0, k = 0;
+    for (let y = Math.max(0, r - radius); y <= Math.min(rows - 1, r + radius); y++)
+      for (let x = Math.max(0, c - radius); x <= Math.min(cols - 1, c + radius); x++) { s += lum[y * cols + x]; k++; }
+    mean[r * cols + c] = s / k;
+  }
+  for (let i = 0; i < lum.length; i++) lum[i] = Math.pow(clamp01(lum[i] + amount * (lum[i] - mean[i])), gamma);
+  return lum;
 }
 
 // Percentile contrast stretch with a gentle gamma, in place.
