@@ -16,6 +16,8 @@ const eslintConfig = defineConfig([
     ".open-next/**",
     ".wrangler/**",
     "cloudflare-env.d.ts",
+    // Vendored at build time by scripts/fetch-depth-model.mjs (onnxruntime-web's own files):
+    "public/worlds/matrix/depth/**",
   ]),
 ]);
 
