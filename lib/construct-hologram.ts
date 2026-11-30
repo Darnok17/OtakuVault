@@ -224,6 +224,14 @@ export function sampleHologram(px: ArrayLike<number>, w: number, h: number, budg
   return { count, pos, color, attr };
 }
 
+// The part of a portrait (iw×ih) a hologram samples: cover-fit into `aspect` (2:3), top-aligned,
+// as the portrait atlas does, so faces stay in. [sx, sy, sw, sh] in the image's pixels.
+export function portraitCrop(iw: number, ih: number, aspect = 2 / 3): [number, number, number, number] {
+  let sw = iw, sh = ih, sx = 0;
+  if (iw / ih > aspect) { sw = ih * aspect; sx = (iw - sw) / 2; } else sh = iw / aspect;
+  return [sx, 0, sw, sh];
+}
+
 /* ---------- the projector's rays ---------- */
 
 // Which points the base's rays reach this time: `n` indices into the cloud, re-picked a few times
