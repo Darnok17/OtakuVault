@@ -135,6 +135,8 @@ export default function SettingsClient({ account, notificationPrefs }: { account
 
   const fx = useThemeStore((s) => s.fx);
   const setFx = useThemeStore((s) => s.setFx);
+  const holo = useThemeStore((s) => s.holo);
+  const setHolo = useThemeStore((s) => s.setHolo);
 
   const [isPublic, setIsPublic] = useState(account.isProfilePublic);
   const [privacyError, setPrivacyError] = useState<string | null>(null);
@@ -196,6 +198,14 @@ export default function SettingsClient({ account, notificationPrefs }: { account
                 <span className="ov-toggle-text">
                   <span className="ov-toggle-title">Screen effects</span>
                   <span className="ov-toggle-desc">The code rain in Matrix, the CRT overlay in Retro and the cursor sparkle trail in Comic Strip. Kept on this device.</span>
+                </span>
+              </label>
+              <label className="ov-toggle" style={{ marginTop: ".8rem" }}>
+                <input type="checkbox" checked={holo} onChange={(e) => setHolo(e.target.checked)} />
+                <span className="ov-toggle-track" />
+                <span className="ov-toggle-text">
+                  <span className="ov-toggle-title">Detailed holograms (downloads ~27 MB once)</span>
+                  <span className="ov-toggle-desc">On desktop computers that can run it, the Matrix world estimates real depth for character holograms on this device. Turning it off deletes the downloaded model and the saved depth. Kept on this device.</span>
                 </span>
               </label>
             </section>
