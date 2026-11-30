@@ -10,8 +10,10 @@ export const isPhone = () => window.matchMedia("(max-width:720px)").matches;
 // back to peeking whenever the focus moves on (focusKey changes).
 // placement "surface": on desktop the experience pins the panel to a plane in its scene
 // (gl/plane-surface.tsx); the CSS takes it out of the side position until it's placed.
-export default function FocusPanel({ focusKey, panelRef, placement = "side", children }: {
-  focusKey: string; panelRef: RefObject<HTMLElement | null>; placement?: "side" | "sheet" | "surface"; children: ReactNode;
+// diegetic: the experience places the panel in its scene on every viewport (meta.diegetic), so
+// there's no sheet on phones either: no handle, no peek, nothing pinned to the screen's edge.
+export default function FocusPanel({ focusKey, panelRef, placement = "side", diegetic = false, children }: {
+  focusKey: string; panelRef: RefObject<HTMLElement | null>; placement?: "side" | "sheet" | "surface"; diegetic?: boolean; children: ReactNode;
 }) {
   const [sheet, setSheet] = useState({ key: focusKey, open: false });
   const sheetOpen = sheet.key === focusKey && sheet.open;
@@ -57,6 +59,13 @@ export default function FocusPanel({ focusKey, panelRef, placement = "side", chi
     setSheetOpen(v < -0.4 ? true : v > 0.4 ? false : d.at < d.max / 2);
   };
 
+  if (diegetic) {
+    return (
+      <aside className="ow-panel" ref={panelRef} data-placement="surface" data-diegetic="" aria-label="Details">
+        <div className="ow-sheet-body" id="ow-sheet-body">{children}</div>
+      </aside>
+    );
+  }
   return (
     <aside className="ow-panel" ref={panelRef} data-sheet={sheetOpen ? "open" : "peek"} data-placement={placement} aria-label="Details"
       onKeyDown={onSheetKey} onFocus={(e) => { if (e.target !== handleRef.current && !sheetOpen && isPhone()) setSheetOpen(true); }}>

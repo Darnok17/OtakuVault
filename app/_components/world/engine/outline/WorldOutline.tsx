@@ -111,10 +111,11 @@ function byGroup(nodes: WebNode[]): [string, WebNode[]][] {
   return [...groups];
 }
 
-export default function WorldOutline({ graph, marks, works, here, go, open, note }: {
+export default function WorldOutline({ graph, marks, works, here, go, open, note, keys }: {
   graph: TitleGraph; marks: Marks; works: WebNode[] | null; here: Location; go: (l: Location) => void;
   open: boolean; // shown as the text view; otherwise visually hidden and out of the tab order
   note?: React.ReactNode; // shown above the contents (why there's no 3D view)
+  keys?: { keys: string; does: string }[]; // the experience's own controls (ExperienceMeta.keys)
 }) {
   const tab = open;
   return (
@@ -170,6 +171,14 @@ export default function WorldOutline({ graph, marks, works, here, go, open, note
             </section>
           );
         })}
+        {keys && keys.length > 0 && (
+          <section className="ow-outline-hub ow-outline-keys" aria-label="Controls">
+            <h3>Controls</h3>
+            <dl className="ow-facts">
+              {keys.map((k) => <div key={k.keys}><dt>{k.keys}</dt><dd>{k.does}</dd></div>)}
+            </dl>
+          </section>
+        )}
       </div>
     </section>
   );
