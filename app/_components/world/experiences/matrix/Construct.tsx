@@ -6,6 +6,7 @@ import { Bloom, ChromaticAberration, EffectComposer, Noise, Vignette } from "@re
 import { BlendFunction } from "postprocessing";
 import { Euler, Matrix4, PerspectiveCamera, Quaternion, Vector2, Vector3 } from "three";
 import { MONOLITH_CENTER, blockAt, neighbor, railStops, snapStop, stationPose, type Dir, type Target, type V3 } from "@/lib/construct-layout";
+import { DEPTH_EASE, depthGate, depthMix, realDepth } from "@/lib/construct-depth";
 import { HOLO_POINTS, type HoloCloud } from "@/lib/construct-hologram";
 import { MOSAIC } from "@/lib/construct-mosaic";
 import { RateMeter } from "@/lib/construct-sound";
@@ -14,6 +15,7 @@ import type { Location } from "@/lib/world-location";
 import type { Transition } from "@/lib/world-director";
 import { gsap } from "../../engine/gsap-plugins";
 import { markFraction, markGlyphs } from "../../engine/list-marks";
+import { useDetailedHolograms } from "../../engine/motion";
 import { useWorldHover, useWorldPanel } from "../../engine/store";
 import { TEST_HOOKS, metric } from "../../engine/test-hooks";
 import type { ExperienceProps } from "../../engine/types";
@@ -24,6 +26,7 @@ import WorldStats from "../../gl/stats";
 import { Dissolve, Floor, makeDissolve } from "./fx";
 import Glow, { type GlowLook } from "./glow";
 import Hologram, { holoCloud, makeHolo, type HoloPlace } from "./hologram";
+import { holoDepth } from "./depth";
 import type { GlyphAtlas } from "./glyphs";
 import Images, { type ImageLook } from "./images";
 import Labels, { type LabelFrame, type LabelSync } from "./labels";
@@ -48,6 +51,15 @@ const RAIN: Record<"high" | "mid" | "low", number> = { high: 40000, mid: 12000, 
 const phoneQuery = `(max-width:${PHONE_WIDTH}px)`;
 const subscribePhone = (cb: () => void) => { const mq = window.matchMedia(phoneQuery); mq.addEventListener("change", cb); return () => mq.removeEventListener("change", cb); };
 const isPhoneNow = () => window.matchMedia(phoneQuery).matches;
+const coarseQuery = "(pointer: coarse)";
+const subscribeCoarse = (cb: () => void) => { const mq = window.matchMedia(coarseQuery); mq.addEventListener("change", cb); return () => mq.removeEventListener("change", cb); };
+const isCoarseNow = () => window.matchMedia(coarseQuery).matches;
+// What the browser says about the device's memory and data saving, read once (they don't change
+// within a visit).
+const deviceNow = () => {
+  const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
+  return { memory: typeof nav.deviceMemory === "number" ? nav.deviceMemory : null, saveData: nav.connection?.saveData === true };
+};
 
 // Which space a location is in, and a key for its station (dolly and head reset when it changes).
 const placeKey = (l: Location) => `${l.hub}|${l.node}|${l.person}|${l.work}`;
@@ -106,6 +118,38 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
   }, [holoAt, holoTier, holoBudget, holoKey]);
   const holoNow = cloud && cloud.key === holoKey ? cloud.cloud : null;
 
+  // Model depth (PLAN §4.1): on a desktop `high` device with the "Detailed holograms" setting on,
+  // effects on and motion unreduced, the hologram standing gets a real depth map from a model in
+  // a worker (./depth.ts), asked for only once the intro is over and the hologram is open: the
+  // model downloads on the first one, and never anywhere else. The fake relief draws first; the
+  // points ease to the real shape when it arrives.
+  const detailed = useDetailedHolograms();
+  const coarse = useSyncExternalStore(subscribeCoarse, isCoarseNow, () => true);
+  const [device] = useState(deviceNow);
+  const gate = useMemo(() => depthGate({
+    enabled: detailed, tier: tier.base, coarsePointer: coarse, width: phone ? PHONE_WIDTH : PHONE_WIDTH + 1, phoneWidth: PHONE_WIDTH,
+    deviceMemory: device.memory, saveData: device.saveData, fx: motion.fx, reduced,
+  }), [detailed, tier.base, coarse, phone, device, motion.fx, reduced]);
+  const inIntro = useSyncExternalStore(director.subscribe, director.isIntro, () => true);
+  // Test hooks: ?worlddepth=fake keeps the fake relief (for side-by-side frames), and
+  // ?worldholoyaw=<degrees> turns the hologram that far past its limit, to look at its depth.
+  const [forceFake] = useState(() => testParam("worlddepth") === "fake");
+  const [holoYaw] = useState(() => { const v = Number(testParam("worldholoyaw") ?? NaN); return Number.isFinite(v) ? (v * Math.PI) / 180 : 0; });
+  const [depth] = useState(holoDepth);
+  useEffect(() => depth.acquire(), [depth]);
+  useEffect(() => { metric("depthGate", gate); }, [gate]);
+  const [real, setReal] = useState<{ key: string; z: Float32Array } | null>(null);
+  useEffect(() => {
+    if (!gate.ok || forceFake || inIntro || !holoNow || !holoAt || !holoKey) return;
+    let alive = true;
+    depth.get(holoAt.url).then((map) => {
+      if (!alive || !map) return;
+      setReal({ key: holoKey, z: realDepth(holoNow.pos, holoNow.count, 2 / 3, map) });
+    }, () => {});
+    return () => { alive = false; };
+  }, [gate.ok, forceFake, inIntro, holoNow, holoAt, holoKey, depth]);
+  const realNow = real && real.key === holoKey && holoNow && real.z.length === holoNow.count ? real.z : null;
+
   // Shared GL state, made once.
   const [pal] = useState(() => palette(theme));
   const [shared] = useState<Shared>(() => {
@@ -158,8 +202,12 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     if (!id || id === prev.hovered) return;
     sound.blip(id === "core" ? 1 : id.startsWith("hub:") ? 0.55 : weights.get(id) ?? 0.4);
     const url = images.get(id);
-    if (url && holoTier && id.startsWith("char:")) holoCloud(url, holoTier, holoBudget).catch(() => {});
-  }), [sound, weights, images, holoTier, holoBudget]);
+    if (url && holoTier && id.startsWith("char:")) {
+      holoCloud(url, holoTier, holoBudget).catch(() => {});
+      // Its depth too, once the model is loaded (a hover never starts the download).
+      if (gate.ok) depth.prefetch(url);
+    }
+  }), [sound, weights, images, holoTier, holoBudget, gate.ok, depth]);
   const labelSync: LabelSync = useRef(null);
 
   /* ---------- what each thing looks like now ---------- */
@@ -591,10 +639,10 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     metric("hologram", { id: holoAt.id, points: holoNow.count, tier: holoTier });
     const tl = gsap.timeline();
     if (l.reduced) {
-      put(holo.uBuild, 1); put(holo.uCone, 1); put(holo.uRays, 1); put(holo.turn, 0);
+      put(holo.uBuild, 1); put(holo.uCone, 1); put(holo.uRays, 1); put(holo.turn, 0); put(holo.uDepth, 0);
       return () => { tl.kill(); l.holo = null; };
     }
-    put(holo.uBuild, 0); put(holo.uCone, 0); put(holo.uRays, 0); put(holo.turn, -0.38);
+    put(holo.uBuild, 0); put(holo.uCone, 0); put(holo.uRays, 0); put(holo.turn, -0.38); put(holo.uDepth, 0);
     const at = wowAt != null ? 0 : director.isBusy() ? 0.3 : 0.05;
     const BUILD = 1.9;
     // 1. The rain stops round the pedestal...
@@ -624,6 +672,24 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       l.holo = null;
     };
   }, [holoNow, holoAt, holoTier, holo, rain, rig, flash, sound, director, phone, wowAt]);
+
+  // The swap to real depth: once the figure has finished building (a stored map can arrive
+  // before it starts), the points ease from the fake relief to the model's shape over ~600 ms,
+  // and the hologram "resolves". Instant under reduced motion (which never loads it anyway).
+  useEffect(() => {
+    if (!realNow) return;
+    const swap = { t: 0 };
+    let tween: gsap.core.Tween | null = null;
+    const started = performance.now();
+    const begin = () => {
+      metric("depthSwap", { key: holoKey, waitedMs: Math.round(performance.now() - started) });
+      if (live.current.reduced) { put(holo.uDepth, 1); return; }
+      tween = gsap.to(swap, { t: 1, duration: DEPTH_EASE, ease: "none", onUpdate: () => put(holo.uDepth, depthMix(swap.t * DEPTH_EASE)) });
+    };
+    put(holo.uDepth, 0);
+    const wait = setInterval(() => { if (holo.uBuild.value >= 0.999) { clearInterval(wait); begin(); } }, 100);
+    return () => { clearInterval(wait); tween?.kill(); };
+  }, [realNow, holo, holoKey]);
 
   useEffect(() => {
     const fade = (tl: gsap.core.Timeline, at: number, cut: () => void) => {
@@ -848,7 +914,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
         <Images items={model.images} atlas={atlasWorld} shared={shared} look={imageLook} />
         {chamber && <Images items={chamber.images} atlas={atlasChamber} shared={shared} look={imageLook} />}
         {holoNow && holoAt && (
-          <Hologram key={holoKey} cloud={holoNow} place={holoAt.place} shared={shared} holo={holo} still={reduced} fov={FOV} />
+          <Hologram key={holoKey} cloud={holoNow} real={realNow} yaw={holoYaw} place={holoAt.place} shared={shared} holo={holo} still={reduced} fov={FOV} />
         )}
         <Streams streams={model.streams} owners={owners} atlas={atlas} shared={shared} su={su} plain={low} />
         <Dissolve shared={shared} du={du} />

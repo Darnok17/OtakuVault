@@ -5,7 +5,8 @@ import { useFrame } from "@react-three/fiber";
 import {
   AdditiveBlending, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, LineSegments, Mesh, Points, ShaderMaterial, Vector3,
 } from "three";
-import { HOLO_GRID, rayTargets, sampleHologram, type HoloCloud, type HoloTier } from "@/lib/construct-hologram";
+import { blendDepth, turnLimit } from "@/lib/construct-depth";
+import { HOLO_GRID, portraitCrop, rayTargets, sampleHologram, type HoloCloud, type HoloTier } from "@/lib/construct-hologram";
 import { loadImage } from "../../engine/assets";
 import { GLSL_COMMON, put, type Shared } from "./shared";
 
@@ -28,10 +29,11 @@ export type HoloUniforms = {
   uGlitch: { value: Vector3 }; // band centre (0..1 up the figure), half height, x offset
   uFade: { value: number }; // 1 shown .. 0 gone
   turn: { value: number }; // radians added to the facing: the turn toward the viewer eases this to 0
+  uDepth: { value: number }; // 0 the fake bas-relief .. 1 the model's real depth
 };
 
 export const makeHolo = (): HoloUniforms => ({
-  uBuild: { value: 0 }, uCone: { value: 0 }, uRays: { value: 0 }, uGlitch: { value: new Vector3() }, uFade: { value: 1 }, turn: { value: 0 },
+  uBuild: { value: 0 }, uCone: { value: 0 }, uRays: { value: 0 }, uGlitch: { value: new Vector3() }, uFade: { value: 1 }, turn: { value: 0 }, uDepth: { value: 0 },
 });
 
 /* ---------- the cloud, from the portrait ---------- */
@@ -48,12 +50,8 @@ export function holoCloud(url: string, tier: HoloTier, budget: number): Promise<
       const c = document.createElement("canvas");
       c.width = w; c.height = h;
       const ctx = c.getContext("2d", { willReadFrequently: true })!;
-      // Cover-fit into 2:3, top-aligned, as the portrait atlas does: faces stay in.
-      const iw = img.naturalWidth, ih = img.naturalHeight;
-      const want = w / h;
-      let sw = iw, sh = ih, sx = 0;
-      if (iw / ih > want) { sw = ih * want; sx = (iw - sw) / 2; } else sh = iw / want;
-      ctx.drawImage(img, sx, 0, sw, sh, 0, 0, w, h);
+      const [sx, sy, sw, sh] = portraitCrop(img.naturalWidth, img.naturalHeight, w / h);
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
       return sampleHologram(ctx.getImageData(0, 0, w, h).data, w, h, budget, url.length);
     });
     hit.catch(() => clouds.delete(key));
@@ -74,8 +72,10 @@ uniform float uSize; // pixels for a point one unit away
 uniform vec3 uGlitch;
 uniform vec3 uGlyph;
 uniform vec3 uHead;
+uniform float uDepth;
 attribute vec3 aColor;
 attribute vec4 aAttr; // build, rim, lum, seed
+attribute float aReal; // the model's depth for this point (its fake depth until there is one)
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
@@ -84,7 +84,7 @@ void main() {
   float front = uBuild * 1.12 - 0.06;
   float t = clamp((front - build) / 0.06 + 1.0, 0.0, 1.0);
   float e = 1.0 - pow(1.0 - t, 3.0);
-  vec3 p = position;
+  vec3 p = vec3(position.xy, mix(position.z, aReal, uDepth));
   vec3 beam = vec3((seed - 0.5) * 0.08, build * 0.97, (hash11(seed * 51.3) - 0.5) * 0.08);
   p = mix(beam, p, e);
   // A glitch band shoves a slice sideways.
@@ -186,12 +186,13 @@ void main() {
 /* ---------- the hologram ---------- */
 
 const RAYS = 22;
-const TURN_LIMIT = (12 * Math.PI) / 180; // the fake relief holds up to about ±12° (matrix.md)
 
 export type HoloPlace = { base: [number, number, number]; height: number; rest: number }; // rest: the yaw it faces at rest
 
-export default function Hologram({ cloud, place, shared, holo, still, fov }: {
+export default function Hologram({ cloud, real, yaw = 0, place, shared, holo, still, fov }: {
   cloud: HoloCloud; place: HoloPlace; shared: Shared; holo: HoloUniforms;
+  real: Float32Array | null; // each point's real z (lib/construct-depth.ts realDepth), once the model has given it
+  yaw?: number; // a test hook's extra turn, radians (?worldholoyaw)
   still: boolean; // reduced motion: no rays re-picking, no turn
   fov: number; // the camera's vertical field of view, degrees
 }) {
@@ -201,9 +202,12 @@ export default function Hologram({ cloud, place, shared, holo, still, fov }: {
     g.setAttribute("position", new BufferAttribute(cloud.pos, 3));
     g.setAttribute("aColor", new BufferAttribute(cloud.color, 3));
     g.setAttribute("aAttr", new BufferAttribute(cloud.attr, 4));
+    const fake = new Float32Array(cloud.count);
+    for (let j = 0; j < cloud.count; j++) fake[j] = cloud.pos[j * 3 + 2];
+    g.setAttribute("aReal", new BufferAttribute(fake, 1));
     const pm = new ShaderMaterial({
       vertexShader: pointsVertex, fragmentShader: pointsFragment, transparent: true, depthWrite: false, blending: AdditiveBlending,
-      uniforms: { ...shared, uBuild: holo.uBuild, uFade: holo.uFade, uGlitch: holo.uGlitch, uSize: size },
+      uniforms: { ...shared, uBuild: holo.uBuild, uFade: holo.uFade, uGlitch: holo.uGlitch, uSize: size, uDepth: holo.uDepth },
     });
     const points = new Points(g, pm);
     points.frustumCulled = false;
@@ -236,6 +240,14 @@ export default function Hologram({ cloud, place, shared, holo, still, fov }: {
     return { group, points, cone, rays, size };
   }, [cloud, shared, holo]);
 
+  // The real depth, once it's here: the points ease to it as uDepth rises.
+  useEffect(() => {
+    if (!real || real.length !== cloud.count) return;
+    const attr = points.geometry.getAttribute("aReal") as BufferAttribute;
+    (attr.array as Float32Array).set(real);
+    attr.needsUpdate = true;
+  }, [real, cloud, points]);
+
   useEffect(() => () => {
     for (const o of [points, cone, rays]) { o.geometry.dispose(); (o.material as ShaderMaterial).dispose(); }
   }, [points, cone, rays]);
@@ -250,15 +262,18 @@ export default function Hologram({ cloud, place, shared, holo, still, fov }: {
     put(size, world * place.height * ((state.size.height * state.gl.getPixelRatio()) / 2 / Math.tan((fov * Math.PI) / 360)));
     group.position.set(...place.base);
     group.scale.setScalar(place.height);
-    // Face the viewer, within what the fake relief can bear, plus the materialize turn.
+    // Face the viewer, within what the depth can bear (the fake relief about ±12°, the real
+    // shape about ±25°), plus the materialize turn.
+    const limit = turnLimit(real ? holo.uDepth.value : 0);
     const cam = state.camera.position;
     const toCam = Math.atan2(cam.x - place.base[0], cam.z - place.base[2]);
     let off = toCam - place.rest;
     off = Math.atan2(Math.sin(off), Math.cos(off));
-    group.rotation.set(0, place.rest + Math.max(-TURN_LIMIT, Math.min(TURN_LIMIT, off)) + (still ? 0 : holo.turn.value), 0);
+    group.rotation.set(0, place.rest + Math.max(-limit, Math.min(limit, off)) + (still ? 0 : holo.turn.value) + yaw, 0);
 
     const tick = still ? 0 : Math.floor(shared.uTime.value * 5);
-    if (tick === pick.current && holo.uBuild.value >= 1) return;
+    const mix = real ? holo.uDepth.value : 0;
+    if (tick === pick.current && holo.uBuild.value >= 1 && (mix === 0 || mix === 1)) return;
     pick.current = tick;
     const attr = rays.geometry.getAttribute("position") as BufferAttribute;
     const built = holo.uBuild.value * 1.12 - 0.06;
@@ -267,7 +282,7 @@ export default function Hologram({ cloud, place, shared, holo, still, fov }: {
       const j = ends[i];
       attr.setXYZ(i * 2, 0, 0.01, 0);
       if (j == null) attr.setXYZ(i * 2 + 1, 0, 0.01, 0);
-      else attr.setXYZ(i * 2 + 1, cloud.pos[j * 3], cloud.pos[j * 3 + 1], cloud.pos[j * 3 + 2]);
+      else attr.setXYZ(i * 2 + 1, cloud.pos[j * 3], cloud.pos[j * 3 + 1], blendDepth(cloud.pos[j * 3 + 2], real?.[j] ?? cloud.pos[j * 3 + 2], mix));
     }
     attr.needsUpdate = true;
   });
