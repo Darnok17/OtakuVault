@@ -92,6 +92,25 @@ function NodeLine({ node, hub, graph, marks, works, here, go, tab, web }: {
   );
 }
 
+// The franchise in story order (by start date, undated entries last in graph order), with this
+// title in its own place among them: the order the experiences lay the timeline out in.
+function storyOrder(graph: TitleGraph, nodes: WebNode[]): (WebNode | null)[] {
+  const items = [{ node: null as WebNode | null, start: graph.start }, ...nodes.map((n) => ({ node: n, start: n.start ?? null }))];
+  const dated = items.filter((i) => i.start != null).sort((a, b) => a.start! - b.start!);
+  return [...dated, ...items.filter((i) => i.start == null)].map((i) => i.node);
+}
+
+// Staff by their group (Direction, Writing… or, in print, Creators, Assistants…), in the order the
+// groups first appear: the columns and clusters the experiences arrange them in.
+function byGroup(nodes: WebNode[]): [string, WebNode[]][] {
+  const groups = new Map<string, WebNode[]>();
+  for (const n of nodes) {
+    const g = n.group ?? "Other";
+    groups.set(g, [...(groups.get(g) ?? []), n]);
+  }
+  return [...groups];
+}
+
 export default function WorldOutline({ graph, marks, works, here, go, open, note }: {
   graph: TitleGraph; marks: Marks; works: WebNode[] | null; here: Location; go: (l: Location) => void;
   open: boolean; // shown as the text view; otherwise visually hidden and out of the tab order
@@ -112,12 +131,34 @@ export default function WorldOutline({ graph, marks, works, here, go, open, note
                 <Place to={{ hub: hub.id, node: null, person: null, work: null }} here={here} go={go} tab={tab}>
                   {hub.id === "details" ? "Details" : hub.label}
                 </Place>
+                {hub.kanji && <span className="ow-outline-sub" lang="ja"> · {hub.kanji}</span>}
                 <span className="ow-outline-sub"> · {hubSize(hub)}</span>
               </h3>
               {hub.id === "details" && graph.synopsis.map((p, i) => <p key={i}>{p}</p>)}
               {hub.id === "details" ? (
                 <ul className="ow-outline-facts">
                   {nodes.map((n) => <li key={n.id}><span className="ow-outline-sub">{n.sub}: </span><Place to={{ hub: hub.id, node: n.id, person: null, work: null }} here={here} go={go} tab={tab}>{n.label}</Place></li>)}
+                </ul>
+              ) : hub.id === "franchise" ? (
+                <ol>
+                  {storyOrder(graph, nodes).map((n) => n ? (
+                    <NodeLine key={n.id} node={n} hub={hub} graph={graph} marks={marks} works={null} here={here} go={go} tab={tab} />
+                  ) : (
+                    <li key="this-title" className="ow-outline-this">This title · {graph.title}{graph.start ? ` · ${Math.floor(graph.start / 100)}` : ""}</li>
+                  ))}
+                </ol>
+              ) : hub.id === "staff" ? (
+                <ul>
+                  {byGroup(nodes).map(([group, members]) => (
+                    <li key={group}>
+                      <span className="ow-outline-group">{group}</span>
+                      <ul>
+                        {members.map((n) => (
+                          <NodeLine key={n.id} node={n} hub={hub} graph={graph} marks={marks} works={here.hub === hub.id ? works : null} here={here} go={go} tab={tab} />
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
                 </ul>
               ) : (
                 <ul>

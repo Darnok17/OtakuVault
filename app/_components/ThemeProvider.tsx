@@ -20,6 +20,9 @@ type ThemeState = {
   theme: ThemeId;
   // Decorative extras a theme may add (Retro's CRT overlay, Comic Strip's cursor sparkles).
   fx: boolean;
+  // "Detailed holograms": the Matrix world's model depth on capable desktops (it downloads a
+  // model of about 27 MB once). Off clears the model and the depth maps from this device.
+  holo: boolean;
   // The account value this browser last saw or wrote; tells "changed here" from "changed elsewhere".
   synced: Synced | null;
   // Not persisted: who is signed in, and whether the store has loaded from localStorage yet.
@@ -27,6 +30,7 @@ type ThemeState = {
   ready: boolean;
   setTheme: (theme: ThemeId) => void;
   setFx: (fx: boolean) => void;
+  setHolo: (holo: boolean) => void;
 };
 
 // Saves run one after another, so the last choice is also the last write.
@@ -48,6 +52,7 @@ export const useThemeStore = create<ThemeState>()(
     (set, get) => ({
       theme: DEFAULT_THEME,
       fx: true,
+      holo: true,
       synced: null,
       userId: null,
       ready: false,
@@ -58,13 +63,18 @@ export const useThemeStore = create<ThemeState>()(
         if (userId) void pushToAccount(userId, theme);
       },
       setFx: (fx) => set({ fx }),
+      setHolo: (holo) => {
+        set({ holo });
+        // Loaded only when it's needed: every page carries this store.
+        if (!holo) void import("@/lib/construct-depth-store").then((m) => m.clearDepthStores());
+      },
     }),
     {
       name: THEME_STORAGE_KEY,
-      partialize: ({ theme, fx, synced }) => ({ theme, fx, synced }),
+      partialize: ({ theme, fx, holo, synced }) => ({ theme, fx, holo, synced }),
       // A saved theme may carry an id from before a rename (see toThemeId).
       merge: (saved, current) => {
-        const s = (saved ?? {}) as Partial<Pick<ThemeState, "theme" | "fx" | "synced">>;
+        const s = (saved ?? {}) as Partial<Pick<ThemeState, "theme" | "fx" | "holo" | "synced">>;
         const syncedTheme = toThemeId(s.synced?.theme);
         return {
           ...current, ...s,
@@ -80,11 +90,13 @@ export const useThemeStore = create<ThemeState>()(
 );
 
 // Writes the theme where the stylesheet and the next page load will find it.
-function applyToDocument(theme: ThemeId, fx: boolean) {
+function applyToDocument(theme: ThemeId, fx: boolean, holo: boolean) {
   const root = document.documentElement;
   if (root.getAttribute("data-theme") !== theme) root.setAttribute("data-theme", theme);
   if (fx) root.removeAttribute("data-fx");
   else root.setAttribute("data-fx", "off");
+  if (holo) root.removeAttribute("data-holo");
+  else root.setAttribute("data-holo", "off");
   document.cookie = `${THEME_COOKIE}=${encodeURIComponent(theme)}; path=/; max-age=31536000; SameSite=Lax`;
 }
 
@@ -114,10 +126,10 @@ export default function ThemeProvider({ children }: { children: React.ReactNode 
       if (fromDom) useThemeStore.setState({ theme: fromDom });
     }
     useThemeStore.setState({ ready: true });
-    const { theme, fx } = useThemeStore.getState();
-    applyToDocument(theme, fx);
+    const { theme, fx, holo } = useThemeStore.getState();
+    applyToDocument(theme, fx, holo);
     const unsubscribe = useThemeStore.subscribe((s, prev) => {
-      if (s.theme !== prev.theme || s.fx !== prev.fx) applyToDocument(s.theme, s.fx);
+      if (s.theme !== prev.theme || s.fx !== prev.fx || s.holo !== prev.holo) applyToDocument(s.theme, s.fx, s.holo);
     });
     // Another tab changed the theme: follow it.
     const onStorage = (e: StorageEvent) => {

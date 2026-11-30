@@ -924,6 +924,7 @@ a.nt-title:hover{color:var(--acc-3);}
 .ow-outline a{color:var(--acc-3);}
 .ow-outline a[aria-current]{color:var(--fg-bright);font-weight:600;}
 .ow-outline-sub{color:var(--fg-dim);}
+.ow-outline-group{color:var(--fg-dim);text-transform:uppercase;letter-spacing:.08em;font-size:.85em;}
 
 .td-world-link{margin:.2rem 0 1.2rem;}
 

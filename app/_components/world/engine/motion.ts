@@ -42,6 +42,18 @@ export function useEffectsOn(): boolean {
   return useSyncExternalStore(subscribeFx, () => document.documentElement.getAttribute("data-fx") !== "off", () => true);
 }
 
+// The Settings "Detailed holograms" switch (data-holo="off" on <html>), followed live: whether
+// the Matrix world may use model depth on a device that can run it (PLAN §4.1).
+function subscribeHolo(onChange: () => void) {
+  const obs = new MutationObserver(onChange);
+  obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-holo"] });
+  return () => obs.disconnect();
+}
+
+export function useDetailedHolograms(): boolean {
+  return useSyncExternalStore(subscribeHolo, () => document.documentElement.getAttribute("data-holo") !== "off", () => false);
+}
+
 // What experiences get as `motion` (PLAN §3.5): reduced is the OS setting or effects off, and
 // every experience builds its motion from it; fx is the effects switch alone (decoration like
 // bloom and code rain follows it). prefersReduced is the OS setting alone: only the web fallback

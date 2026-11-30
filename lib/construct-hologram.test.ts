@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HOLO_POINTS, blur, bust, foreground, holoFields, importance, rayTargets, sampleHologram, sobel } from "./construct-hologram";
+import { HOLO_POINTS, blur, bust, foreground, holoFields, importance, portraitCrop, rayTargets, sampleHologram, sobel } from "./construct-hologram";
 
 // A w×h RGBA image from a function of (u, v) (v from the top) to [r, g, b, a].
 function image(w: number, h: number, f: (u: number, v: number) => [number, number, number, number?]) {
@@ -140,4 +140,12 @@ test("a busy backdrop falls back to a bust silhouette; a plain one keeps its mas
   for (let i = 0; i < w * h; i++) { plain[i * 4] = plain[i * 4 + 1] = plain[i * 4 + 2] = 20; plain[i * 4 + 3] = 255; }
   for (let y = 20; y < 40; y++) for (let x = 6; x < 16; x++) { const i = (y * w + x) * 4; plain[i] = 220; plain[i + 1] = 180; plain[i + 2] = 150; }
   assert.ok(foreground(plain, w, h)[30 * w + 10] > 0.9, "a figure outside the bust still counts");
+});
+
+test("the portrait crop is 2:3, centred across and top-aligned", () => {
+  assert.deepEqual(portraitCrop(230, 345), [0, 0, 230, 345]); // already 2:3
+  const [sx, sy, sw, sh] = portraitCrop(400, 300); // too wide: centred
+  assert.equal(sy, 0); assert.equal(sh, 300); assert.equal(sw, 200); assert.equal(sx, 100);
+  const tall = portraitCrop(200, 600); // too tall: the top kept
+  assert.deepEqual(tall, [0, 0, 200, 300]);
 });
