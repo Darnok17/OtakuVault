@@ -42,12 +42,14 @@ function Crumbs({ crumbs }: { crumbs: Crumb[] }) {
 
 // The HUD: where you are, the title, and the user's list actions. A div, not a <header>: the page
 // already has the site's.
-export default function Hud({ graph, crumbs, actions, listHref, hereMark, textView, onTextView, sound, onSound, onSkip }: {
+export default function Hud({ graph, crumbs, actions, listHref, hereMark, textView, onTextView, sound, onSound, volume, onVolume, onSkip }: {
   graph: TitleGraph; crumbs: Crumb[]; actions: ReactNode; listHref: string; hereMark: ListMark | undefined;
   textView: boolean | null; // null: no toggle (the text view is all there is, without WebGL)
   onTextView: () => void;
   sound: boolean; // the world's sound is on (engine/audio/bus.ts)
   onSound: () => void;
+  volume: number; // 0..1, remembered with the on/off setting
+  onVolume: (v: number) => void;
   onSkip: (() => void) | null; // while an intro plays
 }) {
   // The phone HUD's action menu. Closes on a click outside it or Esc (an open status dropdown
@@ -77,10 +79,17 @@ export default function Hud({ graph, crumbs, actions, listHref, hereMark, textVi
   );
   // Sound: off until the viewer turns it on, then remembered for them. A real button with its
   // state in words, not just an icon.
+  // Its volume, a plain range input, only while it's on.
   const soundToggle = (
-    <button type="button" className="btn btn-ghost ow-sound-toggle" aria-pressed={sound} onClick={onSound} title="Sound (M)">
-      {sound ? "Sound on" : "Sound off"}
-    </button>
+    <span className="ow-sound">
+      <button type="button" className="btn btn-ghost ow-sound-toggle" aria-pressed={sound} onClick={onSound} title="Sound (M)">
+        {sound ? "Sound on" : "Sound off"}
+      </button>
+      {sound && (
+        <input type="range" className="ow-volume" min={0} max={1} step={0.05} value={volume} aria-label="Volume"
+          onChange={(e) => onVolume(Number(e.target.value))} />
+      )}
+    </span>
   );
 
   return (
