@@ -554,10 +554,13 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       const g = glitches.current;
       g.attempts++;
       const report = () => metric("glitch", { attempts: g.attempts, drawn: g.meter.total, maxPerSecond: g.meter.max });
-      if (live.current.reduced || !flash.limit("cx-glitch", 3)) { report(); return; }
+      // The guard's limit, and the drawn bands' own count on one clock: the guard and the meter
+      // read the time a moment apart, which would let a fourth band in at the second's edge.
+      const now = performance.now();
+      if (live.current.reduced || g.meter.recent(now) >= 3 || !flash.limit("cx-glitch", 3)) { report(); return; }
       const grant = flash.flash({ area: 0.03, contrast: 0.25 });
       if (!grant.ok) { report(); return; }
-      g.meter.note(performance.now());
+      g.meter.note(now);
       report();
       const onHolo = live.current.holo != null && holo.uBuild.value > 0.98;
       const band = onHolo ? holo.uGlitch.value : mono.uGlitch.value;
