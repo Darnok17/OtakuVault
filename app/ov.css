@@ -834,6 +834,8 @@ a.nt-title:hover{color:var(--acc-3);}
 .ow-hud-actions{margin-top:.7rem;}
 .ow-hud-actions .td-actions{margin:0;}
 .ow-hud-side{display:flex;align-items:center;gap:.6rem;flex-shrink:0;}
+.ow-sound{display:inline-flex;align-items:center;gap:.4rem;}
+.ow-volume{width:72px;accent-color:var(--acc-3);}
 
 /* Focus card: the moodboard node look, on a floating panel (a bottom sheet on phones, below). */
 .ow-panel{

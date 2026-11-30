@@ -40,11 +40,26 @@ function flag(key: string, set?: boolean): boolean {
   }
 }
 
+type EndEvent = "onComplete" | "onReverseComplete";
+
+// Adds `then` after whatever callback the timeline already has for an end event (with its params
+// and scope), rather than replacing it: GSAP keeps one callback per event, and the experience's
+// own (ending a flight, tidying up) must still run when the director listens too.
+function chainEnd(tl: Timeline, event: EndEvent, then: () => void) {
+  const own = tl.eventCallback(event) as ((...args: unknown[]) => void) | undefined;
+  const params = (tl.vars as Record<string, unknown>)[`${event}Params`] as unknown[] | undefined;
+  tl.eventCallback(event, function (this: unknown, ...args: unknown[]) {
+    try { own?.apply(this, args); } finally { then(); }
+  }, params);
+}
+
 // A GSAP timeline as the director's Playable. finish() jumps to whichever end it's heading for.
+// The timeline's own onComplete / onReverseComplete (set by the experience when it built it)
+// still run, before the director hears of it.
 export function playable(tl: Timeline): Playable {
   let done: ((end: "end" | "start") => void) | null = null;
-  tl.eventCallback("onComplete", () => done?.("end"));
-  tl.eventCallback("onReverseComplete", () => done?.("start"));
+  chainEnd(tl, "onComplete", () => done?.("end"));
+  chainEnd(tl, "onReverseComplete", () => done?.("start"));
   tl.pause();
   return {
     duration: () => tl.duration(),

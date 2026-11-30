@@ -486,3 +486,30 @@ export function neighbor(points: { id: string; x: number; y: number }[], from: s
   if (!row.length) return null;
   return row.sort((a, b) => (a.x - b.x) * sign)[0].id;
 }
+
+/* ---------- phones: the elevator and the carousel ---------- */
+
+// Where each point sits along a station's rail, as a dolly (0..1): its projection onto the line
+// the camera looks along. On phones the atrium is an elevator (the rail runs down the shaft and
+// each floor's doorway is a stop) and the Memory Hall a carousel (the rail runs along the
+// pedestals and each one is a stop).
+export function railStops(s: Station, points: V3[]): number[] {
+  const [a, b] = s.look;
+  const d: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+  if (len2 < 1e-9) return points.map(() => 0);
+  return points.map((p) => clamp(((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / len2, 0, 1));
+}
+
+// The stop a swipe settles on: a flick (|velocity| over FLICK dolly a second) goes on to the next
+// stop in its direction, however little it moved; anything slower settles on the nearest.
+export const FLICK = 0.6;
+export function snapStop(stops: number[], dolly: number, velocity = 0): number {
+  if (!stops.length) return -1;
+  let near = 0;
+  for (let i = 1; i < stops.length; i++) if (Math.abs(stops[i] - dolly) < Math.abs(stops[near] - dolly)) near = i;
+  if (Math.abs(velocity) < FLICK) return near;
+  const order = stops.map((v, i) => [v, i] as const).sort((x, y) => x[0] - y[0]);
+  if (velocity > 0) return (order.find(([v]) => v > dolly + 1e-3) ?? order[order.length - 1])[1];
+  return ([...order].reverse().find(([v]) => v < dolly - 1e-3) ?? order[0])[1];
+}

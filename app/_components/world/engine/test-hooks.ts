@@ -10,7 +10,8 @@ import type { Tier } from "@/lib/world-tier";
 //                          stops at that time, transitions still land, the governor holds still;
 //   ?worldtier=<tier>      pins the performance tier (high, mid, low, none);
 //   window.__world         { ready, busy, experience, location, tier, stats: { fps, calls,
-//                          triangles, textures, geometries, dpr } } from renderer.info.
+//                          triangles, textures, geometries, dpr } } from renderer.info,
+//                          metrics: { … } whatever an experience measures (metric()).
 
 export const TEST_HOOKS = process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_WORLD_TEST_HOOKS === "1";
 
@@ -25,6 +26,9 @@ export type WorldProbe = {
   baseTier: Tier | null; // as detected (or pinned) at load
   governor: { dpr: number; quality: number } | null; // the governor's DPR ceiling and quality step
   stats: WorldStats | null;
+  // What an experience measures about itself for automated checks (the Construct: its glitch
+  // band rate, hologram point counts), by name.
+  metrics: Record<string, unknown>;
 };
 
 declare global {
@@ -49,9 +53,16 @@ export function pinnedTier(): Tier | null {
   return v === "high" || v === "mid" || v === "low" || v === "none" ? v : null;
 }
 
-const EMPTY: WorldProbe = { ready: false, busy: false, experience: null, location: null, tier: null, baseTier: null, governor: null, stats: null };
+const EMPTY: WorldProbe = { ready: false, busy: false, experience: null, location: null, tier: null, baseTier: null, governor: null, stats: null, metrics: {} };
 
 export function publish(patch: Partial<WorldProbe>) {
   if (!TEST_HOOKS || typeof window === "undefined") return;
   window.__world = { ...(window.__world ?? EMPTY), ...patch };
+}
+
+// One named measurement under window.__world.metrics (dev and test builds only).
+export function metric(name: string, value: unknown) {
+  if (!TEST_HOOKS || typeof window === "undefined") return;
+  const w = window.__world ?? EMPTY;
+  window.__world = { ...w, metrics: { ...w.metrics, [name]: value } };
 }

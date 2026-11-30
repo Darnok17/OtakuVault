@@ -4,7 +4,7 @@ import { PerspectiveCamera, Vector3 } from "three";
 import type { Hub, HubId, TitleGraph, WebNode } from "./title-graph";
 import {
   ATRIUM_RADIUS, MONOLITH_CENTER, atriumLayout, chamberLayout, focusStation, gaugeValue, neighbor, railLayout, readoutLayout, relayLayout,
-  roomLayout, sourceLayout, hallLayout, stationPose, volumeSlabs, type V3,
+  roomLayout, railStops, snapStop, sourceLayout, hallLayout, stationPose, volumeSlabs, FLICK, type V3,
 } from "./construct-layout";
 
 const node = (id: string, extra: Partial<WebNode> = {}): WebNode => ({
@@ -191,4 +191,38 @@ test("neighbor: arrows move through a row, wrap at the ends, and step between ro
   assert.equal(neighbor(pts, "a", "up"), null);
   assert.equal(neighbor(pts, null, "right"), "b", "nothing aimed: the most central");
   assert.equal(neighbor([], "a", "left"), null);
+});
+
+test("phones: each floor of the elevator is a stop on its rail, monolith first", () => {
+  const a = atriumLayout(graph("anime", six), true);
+  const stops = railStops(a.station, [MONOLITH_CENTER, ...a.doors.map((d) => d.pos)]);
+  assert.equal(stops[0], 0);
+  assert.ok(Math.abs(stops[stops.length - 1] - 1) < 1e-6, "the last floor ends the shaft");
+  for (let i = 1; i < stops.length; i++) assert.ok(stops[i] > stops[i - 1], "floors go down the shaft in order");
+  // At a floor's stop, the camera looks at that floor's doorway.
+  for (const [i, d] of a.doors.entries()) {
+    const pose = stationPose(a.station, stops[i + 1]);
+    assert.ok(Math.abs(pose.look[1] - d.pos[1]) < 0.6, `floor ${d.hub}`);
+  }
+});
+
+test("phones: the Memory Hall's carousel stops at every pedestal", () => {
+  const hub: Hub = { id: "characters", label: "Characters", kanji: "人物", tone: "acc-1", nodes: Array.from({ length: 7 }, (_, i) => node(`char:${i}`, { group: i < 2 ? "main" : "supporting" })) } as Hub;
+  const h = hallLayout(hub, true);
+  const stops = railStops(h.station, h.targets.map((t) => t.pos));
+  assert.equal(stops.length, 7);
+  assert.equal(stops[0], 0);
+  assert.ok(Math.abs(stops[6] - 1) < 1e-6);
+  for (let i = 1; i < 7; i++) assert.ok(stops[i] > stops[i - 1]);
+});
+
+test("snapStop: settles on the nearest stop, or flicks on to the next", () => {
+  const stops = [0, 0.25, 0.5, 0.75, 1];
+  assert.equal(snapStop(stops, 0.3), 1);
+  assert.equal(snapStop(stops, 0.4), 2);
+  assert.equal(snapStop(stops, 0.3, FLICK + 0.1), 2, "a flick forward goes on past the nearest");
+  assert.equal(snapStop(stops, 0.3, -(FLICK + 0.1)), 1);
+  assert.equal(snapStop(stops, 1, 5), 4, "nothing past the end");
+  assert.equal(snapStop(stops, 0, -5), 0);
+  assert.equal(snapStop([], 0.5), -1);
 });

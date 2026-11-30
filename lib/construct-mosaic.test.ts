@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GLYPH_SETS, MOSAIC, distinctGlyphs, glyphSetFor, rampIndex, sampleMosaic, stretch, synopsisGlyphs } from "./construct-mosaic";
+import { GLYPH_SETS, MOSAIC, distinctGlyphs, glyphSetFor, rampIndex, sampleMosaic, sharpen, stretch, synopsisGlyphs } from "./construct-mosaic";
 
 // A w×h RGBA image from a function of (x, y) → [r, g, b].
 function image(w: number, h: number, f: (x: number, y: number) => [number, number, number]) {
@@ -27,8 +27,24 @@ test("sampleMosaic stretches a low-contrast cover to the full range", () => {
   const m = sampleMosaic(px, 48, 72, ...MOSAIC.high);
   const lo = Math.min(...m.lum), hi = Math.max(...m.lum);
   assert.ok(lo < 0.05 && hi > 0.95, `range ${lo}..${hi}`);
-  // And it stays monotonic left to right on a row.
-  for (let c = 1; c < 48; c++) assert.ok(m.lum[c] >= m.lum[c - 1] - 1e-6);
+  // And it still rises left to right (sharpening may ripple at the byte steps, not reverse it).
+  const third = (a: number) => m.lum.slice(a, a + 16).reduce((s, x) => s + x, 0) / 16;
+  assert.ok(third(0) < third(16) && third(16) < third(32));
+  // The stretch alone is monotonic.
+  const row = stretch(Float32Array.from({ length: 48 }, (_, c) => (60 + Math.round((c / 47) * 40)) / 255));
+  for (let c = 1; c < 48; c++) assert.ok(row[c] >= row[c - 1] - 1e-6);
+});
+
+test("sharpen deepens an edge and leaves a flat field alone", () => {
+  const cols = 12, rows = 4;
+  const l = Float32Array.from({ length: cols * rows }, (_, i) => (i % cols < 6 ? 0.3 : 0.7));
+  const before = [l[5], l[6]];
+  sharpen(l, cols, rows, 0.9, 3, 1);
+  assert.ok(l[5] < before[0] && l[6] > before[1], "both sides of the edge move apart");
+  assert.ok(Math.abs(l[0] - 0.3) < 0.05, "far from the edge, little changes");
+  const flat = new Float32Array(16).fill(0.5);
+  sharpen(flat, 4, 4, 0.9, 3, 1);
+  assert.ok(flat.every((x) => Math.abs(x - 0.5) < 1e-6));
 });
 
 test("a recognisable shape survives the mosaic: a bright disc on dark reads as one", () => {

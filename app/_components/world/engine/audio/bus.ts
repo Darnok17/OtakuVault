@@ -18,7 +18,7 @@ import { AUDIO_DEFAULT, AUDIO_KEY, VoicePool, parseAudioPrefs, type AudioPrefs }
 //   important stolen first.
 // - Loops that talk over the ambience (typing, writing) call duck(); the ambience dips under
 //   them until the last one ends.
-// Phase 0 has no cues: the bus is wired up, and silent.
+// The cues themselves are each experience's (the Construct: experiences/matrix/sound.ts).
 
 export type BusName = "ambience" | "music" | "sfx" | "ui";
 
@@ -45,6 +45,10 @@ export class AudioBus {
   attach() {
     if (this.detach) return this.detach;
     try { this.prefs = parseAudioPrefs(localStorage.getItem(AUDIO_KEY)); } catch { this.prefs = AUDIO_DEFAULT; }
+    // A gesture earlier in this document counts (sticky user activation): arriving at another
+    // title's world from inside one keeps its sound, as browsers allow.
+    if ((navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation?.hasBeenActive) this.gestured = true;
+    if (this.prefs.on && this.gestured) this.start();
     this.update();
     const onGesture = () => {
       this.gestured = true;

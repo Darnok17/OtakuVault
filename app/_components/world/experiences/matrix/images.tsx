@@ -6,11 +6,12 @@ import { AdditiveBlending, InstancedBufferAttribute, InstancedBufferGeometry, Me
 import type { ImageItem } from "./model";
 import { GLSL_COMMON, type ImageAtlas, type Shared } from "./shared";
 
-// Every image thing in the Construct, one instanced draw: hologram placeholders (Phase 1a's
-// "simple portrait billboard": a scanline-shaded portrait, dormant as a faint low-res glyph
-// silhouette until selected), the Relay's dithered portrait panels, and the cover-mosaic
-// monoliths (franchise, similar, staff works) whose glyph grid is computed in the fragment
-// shader from the cover in the shared image atlas.
+// Every image thing in the Construct, one instanced draw: dormant holograms (a faint low-res
+// glyph silhouette on the pedestal; once opened, the point hologram (hologram.tsx) takes over and
+// this fades out under it; on the low tier this lights into the scanline-shaded portrait
+// billboard that stands in for the points), the Relay's dithered portrait panels, and the
+// cover-mosaic monoliths (franchise, similar, staff works) whose glyph grid is computed in the
+// fragment shader from the cover in the shared image atlas.
 
 const MODE = { holo: 0, panel: 1, mosaic: 2 } as const;
 
@@ -19,7 +20,7 @@ ${GLSL_COMMON}
 attribute vec3 iPos;
 attribute vec2 iSize;
 attribute vec4 iRect;
-attribute vec4 iState; // lit, hot, fill, wire
+attribute vec4 iState; // lit, hot, fill, wire (a hologram: how far its points have replaced it)
 attribute vec2 iMode; // mode, facing (0 camera, 1 front)
 varying vec2 vUv;
 varying vec4 vRect;
@@ -98,17 +99,23 @@ void main() {
     vec3 dormant = uGlyph * (g * (0.45 + cl) + fillD);
     float m = smoothstep(0.3, 0.9, lit);
     col = mix(dormant * (0.6 + 0.4 * lit), holo, m) * (1.0 + hot * 0.6);
-    a = edge * mix(max(g * 0.9, fillD), 0.35 + pl * 0.75, m);
+    a = edge * mix(max(g * 0.9, fillD), 0.35 + pl * 0.75, m) * (1.0 - wire);
   } else if (vMode < 1.5) {
-    // A dithered bitmap panel: the portrait at a coarse pixel grid, on/off in phosphor.
+    // A dithered bitmap panel: the portrait at a coarse pixel grid, on/off in phosphor. What
+    // lights a pixel is how far it stands from the photo's backdrop (sampled at the top corners),
+    // not raw brightness: voice actors' studio portraits are often on white, which would dither
+    // to a solid slab of light; this way the face and hair carry the picture on any backdrop.
     vec2 px = vUv * vec2(40.0, 60.0);
     vec3 p = has ? img((floor(px) + 0.5) / vec2(40.0, 60.0)) : vec3(0.15);
-    float on = step(bayer4(px), lum(p) * 1.15);
+    float bg = has ? (lum(img(vec2(0.06, 0.95))) + lum(img(vec2(0.94, 0.95))) + lum(img(vec2(0.5, 0.98)))) / 3.0 : 0.0;
+    float l = lum(p);
+    float v = mix(l, abs(l - bg) * 1.6, smoothstep(0.35, 0.75, bg));
+    float on = step(bayer4(px), v * 1.05);
     float border = 1.0 - step(0.03, min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y)) * 1.0);
-    // Kept below the bloom threshold unless aimed: a ring of these reads as a wall of light otherwise.
-    col = uGlyph * (on * (0.22 + 0.45 * lit) + border * 0.7) + uHead * hot * border;
-    col *= 1.0 + hot * 0.5;
-    a = max(on * 0.7, border * 0.85);
+    // Kept below the bloom threshold even aimed and in focus: seen close up, a panel above it
+    // blooms into a slab of light and its neighbours crowd in.
+    col = uGlyph * (on * (0.16 + 0.2 * lit) + border * (0.35 + 0.2 * lit)) + uHead * hot * border * 0.35;
+    a = max(on * 0.6, border * 0.8);
   } else {
     // A cover-mosaic monolith: glyphs by luminance on a grid, 15% of the cover's own colour.
     float cols = max(8.0, floor(vSize.x * 14.0));
@@ -116,7 +123,12 @@ void main() {
     vec2 cell = floor(vUv * grid);
     vec2 cuv = fract(vUv * grid);
     vec3 cc = has ? img((cell + 0.5) / grid) : vec3(hash21(cell) * 0.35);
+    // Local contrast (as the main monolith's sampler does): each cell against its neighbourhood,
+    // so a small mosaic still reads by its big shapes.
+    float around = has ? (lum(img((cell + vec2(3.5, 0.5)) / grid)) + lum(img((cell + vec2(-2.5, 0.5)) / grid))
+      + lum(img((cell + vec2(0.5, 3.5)) / grid)) + lum(img((cell + vec2(0.5, -2.5)) / grid))) * 0.25 : lum(cc);
     float cl = clamp((lum(cc) - 0.05) * 1.25, 0.0, 1.0);
+    cl = pow(clamp(cl + 0.8 * (lum(cc) - around), 0.0, 1.0), 1.2);
     float idx = has ? rampGlyph(cl) : floor(hash21(cell + floor(uTime * 2.0)) * 46.0);
     float g = glyphAt(idx, cuv);
     vec3 tint = mix(uGlyph, cc * 1.4, 0.15);
@@ -138,7 +150,8 @@ void main() {
   gl_FragColor = linearToOutputTexel(gl_FragColor);
 }`;
 
-export type ImageLook = { lit: number; hot: number; fill: number; wire: boolean };
+// hide: a hologram's placeholder fading out under its points (0 shown .. 1 gone).
+export type ImageLook = { lit: number; hot: number; fill: number; wire: boolean; hide?: number };
 
 export default function Images({ items, atlas, shared, look }: {
   items: ImageItem[]; atlas: ImageAtlas; shared: Shared; look: (item: ImageItem) => ImageLook;
@@ -187,7 +200,7 @@ export default function Images({ items, atlas, shared, look }: {
       const r = atlas.ready(it.url) ? atlas.rect(atlas.slot(it.url)) : [0, 0, -1, -1];
       rect.setXYZW(i, r[0], r[1], r[2], r[3]);
       const l = look(it);
-      state.setXYZW(i, l.lit, l.hot, l.fill, l.wire ? 1 : 0);
+      state.setXYZW(i, l.lit, l.hot, l.fill, it.mode === "holo" ? l.hide ?? 0 : l.wire ? 1 : 0);
     });
     rect.needsUpdate = state.needsUpdate = true;
     atlas.flush(performance.now());

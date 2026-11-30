@@ -250,7 +250,7 @@ export default function WorldShell({ graph, marks: marksPromise, actions, listHr
 
       <Hud graph={graph} crumbs={crumbs} actions={actions} listHref={listHref} hereMark={marks?.[graph.anilistId]}
         textView={webgl === false ? null : textView} onTextView={() => setTextView(!textView)}
-        sound={sound.on} onSound={() => audio.toggle()} onSkip={introPlaying ? () => director.skip() : null} />
+        sound={sound.on} onSound={() => audio.toggle()} volume={sound.volume} onVolume={(v) => audio.setVolume(v)} onSkip={introPlaying ? () => director.skip() : null} />
 
       {hub && (
         <FocusPanel focusKey={focusKey} panelRef={panelRef} placement={drawing ? meta?.panel : "side"}>
