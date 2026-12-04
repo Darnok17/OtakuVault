@@ -1018,7 +1018,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     const t = id ? l.place.targets.find((x) => x.id === id) ?? null : null;
     const h = document.querySelector<HTMLElement>(".cx-canvas")?.clientHeight ?? 800;
     const phoneNow = l.model.phone;
-    const pose = panePose({ eye, look: p.look, fov: FOV, aspect: cam.aspect, viewH: h, target: t, px: phoneNow ? PANE_PX.phone : PANE_PX.desktop, phone: phoneNow });
+    const pose = panePose({ eye, look: p.look, fov: FOV, aspect: cam.aspect, viewH: h, target: t, px: phoneNow ? PANE_PX.phone : PANE_PX.desktop, phone: phoneNow, side: l.location.hub === "details" ? "right" : "left" });
     const { r, u, n, m } = scratch;
     r.set(...pose.right); u.set(...pose.up); n.crossVectors(r, u);
     m.makeBasis(r, u, n).setPosition(...pose.pos);

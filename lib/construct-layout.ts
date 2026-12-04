@@ -646,6 +646,7 @@ export function panePose(o: {
   target: { pos: V3; half: [number, number] } | null;
   px: number; phone: boolean;
   top?: number; // the highest the pane's top may stand, in NDC y (under the HUD)
+  side?: "left" | "right"; // with no target, desktop: which side it stands (default left)
 }): PanePose {
   const { f, r, u } = cameraBasis(o.eye, o.look);
   const tanV = Math.tan((o.fov * Math.PI) / 360), tanH = tanV * o.aspect;
@@ -671,8 +672,9 @@ export function panePose(o: {
     width = o.px * k;
     const edge = depth * tanH * 0.96;
     // A room's own record (no target) stands at the left, under the HUD's title: the rooms are
-    // centred, and their right is where the records of the things in them go.
-    let left = t ? x + t.half[0] + 28 * k : -edge + 8 * k;
+    // centred, and their right is where the records of the things in them go. The Details
+    // readout keeps its left for the gauges, so its record (the synopsis) asks for the right.
+    let left = t ? x + t.half[0] + 28 * k : o.side === "right" ? edge - width - 8 * k : -edge + 8 * k;
     if (left + width > edge) left = Math.max(t ? x - width / 2 : -edge, edge - width);
     cx = left + width / 2;
     const want = t ? y + t.half[1] : top * depth * tanV;

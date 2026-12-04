@@ -359,6 +359,9 @@ test("record pane: in the world beside its target, clear of it, on screen, reada
   const room = panePose({ eye, look, fov: 50, aspect: W / H, viewH: H, target: null, px: 360, phone: false });
   const rr = rectPx(eye, look, room.pos, room.right, room.up, room.width / 2, 0.01, W, H);
   assert.ok(rr.l >= 0 && rr.r < W / 2, `room pane ${rr.l.toFixed(0)}..${rr.r.toFixed(0)}`);
+  const right = panePose({ eye, look, fov: 50, aspect: W / H, viewH: H, target: null, px: 360, phone: false, side: "right" });
+  const rp = rectPx(eye, look, right.pos, right.right, right.up, right.width / 2, 0.01, W, H);
+  assert.ok(rp.l > W / 2 && rp.r <= W, `right pane ${rp.l.toFixed(0)}..${rp.r.toFixed(0)}`);
 });
 
 test("moving closer: dolly along a rail that runs inward, zoom elsewhere, never through the target", () => {

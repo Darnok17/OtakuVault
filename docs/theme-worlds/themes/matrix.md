@@ -154,8 +154,8 @@ described below.
 
 - **An elevator, not an atrium**: the sectors are floors of a vertical shaft. Swiping vertically
   moves between floors, and tapping enters one.
-- Inside a room, the hologram or object takes the upper ~55% of the screen and the record pane is
-  the bottom sheet (peek shows the name; swipe up to decode the full record).
+- Inside a room, the hologram or object takes the upper ~55% of the screen and the record pane
+  stands in the world just under it (Matrix 1d: no bottom sheet; see "Matrix 1d" below).
 - The Memory Hall becomes a horizontal carousel of pedestals.
 - Mid tier: 12 k rain, 6 k hologram points, DPR 1.25, no CA.
 
@@ -196,3 +196,30 @@ typing.
   - The "Detailed holograms" setting turns it off and clears the cache.
 - The novel synopsis-glyph mosaic works.
 - The Relay's glyph set changes per language.
+
+## Matrix 1d: clarity and handling
+
+- **Memory colour.** Covers, portraits, holograms (points and the low tier's billboard) and the
+  record's own images keep their real colours under one green tint (`lib/construct-color.ts`:
+  `out = (1 − s)·c + s·g·lum(c)`, s = 0.38, brightness kept exactly). The rain, the grid and the
+  chrome stay plain green. The same matrix drives the shaders, the cover sampling and an SVG
+  `feColorMatrix` on the record pane.
+- **One layout per section** (`lib/construct-layout.ts`): Details is rows (gauges left, data
+  blocks above them, genre chips along the base, no rings or orbits); Characters puts the mains
+  in a raised arc and the supporting cast on stepped tiers; Cast is a grid (characters in front,
+  one row per language behind, each voice behind their character, streams calm until aimed);
+  Staff is one block per role; Franchise has one side-story lane; Similar ranks in tiers of
+  1, 2, 3…; Watch groups ports by kind (trailer, streaming, official, catalogues).
+- **Handling** (`lib/construct-interact.ts`): a hovered or keyboard-aimed thing lifts and turns
+  toward you; drag or Q / E (or [ / ]) turns the open hologram or a cover, within what its
+  relief bears; scroll, pinch or + / − move closer (dolly along an inward rail, zoom elsewhere);
+  things wake as you approach; keyboard aim along a sideways row glides the camera; moves between
+  things glide back through the room. Reduced motion: nothing moves by itself (cuts), turning and
+  zoom still work, at once.
+- **The record stands in the world, on every viewport.** For the Matrix only, the hard rule
+  "detailed cards only in the DOM focus panel" is met by the focus panel placed diegetically
+  through `PlaneSurface` beside (desktop) or under (phones) its target, with no panel or sheet
+  covering the scene (`meta.diegetic`). It stays real DOM text (selectable, translatable, read by
+  screen readers, the live region still announces it), every fact stays in the outline and the
+  text view (T), and the controls are listed in the HUD hint and the outline (`meta.keys`).
+
