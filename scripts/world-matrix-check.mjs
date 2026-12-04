@@ -189,7 +189,7 @@ async function parity(browser) {
         const norm = (s) => s.replace(/\s+/g, " ").trim().toLowerCase();
         const outline = norm(document.querySelector(".ow-outline")?.textContent ?? "");
         // A label's sub may join two facts with " · " (a doorway's kanji and its count): each part is checked.
-        // The Relay's ring captions name their streams' glyph set (katakana, Latin…): decoration, not a fact.
+        // The Relay's row captions name their streams' glyph set (katakana, Latin…): decoration, not a fact.
         const sets = new Set(["カタカナ", "0-9", "latin", "한글", "кириллица", "ελληνικά", "汉字", "عربي", "ไทย"].map((x) => x.toLowerCase()));
         const texts = [...document.querySelectorAll(".cx-label")].flatMap((l) => [...l.querySelectorAll(".cx-label-text, .cx-label-sub, .cx-label-badge")]
           .flatMap((e) => (e.classList.contains("cx-label-sub") ? (e.textContent ?? "").split(" · ") : [e.textContent ?? ""]).map(norm)))

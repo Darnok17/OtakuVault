@@ -30,10 +30,11 @@ export type HoloUniforms = {
   uFade: { value: number }; // 1 shown .. 0 gone
   turn: { value: number }; // radians added to the facing: the turn toward the viewer eases this to 0
   uDepth: { value: number }; // 0 the fake bas-relief .. 1 the model's real depth
+  spin: { value: number }; // radians the viewer has turned it by hand (drag, Q / E): Matrix 1d
 };
 
 export const makeHolo = (): HoloUniforms => ({
-  uBuild: { value: 0 }, uCone: { value: 0 }, uRays: { value: 0 }, uGlitch: { value: new Vector3() }, uFade: { value: 1 }, turn: { value: 0 }, uDepth: { value: 0 },
+  uBuild: { value: 0 }, uCone: { value: 0 }, uRays: { value: 0 }, uGlitch: { value: new Vector3() }, uFade: { value: 1 }, turn: { value: 0 }, uDepth: { value: 0 }, spin: { value: 0 },
 });
 
 /* ---------- the cloud, from the portrait ---------- */
@@ -97,12 +98,14 @@ void main() {
   float shimmer = 0.82 + 0.18 * sin(uTime * (6.0 + seed * 7.0) + seed * 60.0);
   // Phosphor with the portrait's own colour bleeding through; light from luminance, and the rim
   // and a floor of light keep dark hair visible.
-  // A pale portrait (white hair, a bright backdrop) would read white: its colour is pulled toward
-  // phosphor as it brightens, and the memory colour keeps its hue, not its whiteness.
+  // Matrix 1d: the memory colour is the portrait's own under the shared green tint (uTint, the
+  // same map as every picture in the Construct), its value lifted so dark hair still shows its
+  // hue; a pale portrait leans phosphor rather than white, as the tint does to every grey.
   float ml = max(max(aColor.r, aColor.g), max(aColor.b, 0.001));
-  vec3 hue = aColor / ml; // the colour at full value
-  vec3 memory = mix(vec3(1.0), hue, 0.85) * (0.35 + 0.65 * ml);
-  vec3 base = mix(uGlyph * (0.45 + 0.6 * lum), memory * 0.95, 0.5);
+  vec3 tinted = memoryLift(aColor, 0.35);
+  vec3 hue = tinted / max(max(max(tinted.r, tinted.g), tinted.b), 0.001); // its hue at full value
+  vec3 memory = hue * (0.35 + 0.65 * ml);
+  vec3 base = mix(uGlyph * (0.45 + 0.6 * lum), memory, 0.74);
   float light = 0.32 + 0.55 * lum + 0.75 * rim;
   // The build front burns hot as it passes.
   float hot = (1.0 - smoothstep(0.0, 0.05, abs(front - build))) * step(uBuild, 0.999);
@@ -263,13 +266,14 @@ export default function Hologram({ cloud, real, yaw = 0, place, shared, holo, st
     group.position.set(...place.base);
     group.scale.setScalar(place.height);
     // Face the viewer, within what the depth can bear (the fake relief about ±12°, the real
-    // shape about ±25°), plus the materialize turn.
+    // shape about ±25°), plus the materialize turn, plus the viewer's own turn by hand (which
+    // the experience keeps within what the relief bears, lib/construct-interact.ts SPIN).
     const limit = turnLimit(real ? holo.uDepth.value : 0);
     const cam = state.camera.position;
     const toCam = Math.atan2(cam.x - place.base[0], cam.z - place.base[2]);
     let off = toCam - place.rest;
     off = Math.atan2(Math.sin(off), Math.cos(off));
-    group.rotation.set(0, place.rest + Math.max(-limit, Math.min(limit, off)) + (still ? 0 : holo.turn.value) + yaw, 0);
+    group.rotation.set(0, place.rest + Math.max(-limit, Math.min(limit, off)) + (still ? 0 : holo.turn.value) + holo.spin.value + yaw, 0);
 
     const tick = still ? 0 : Math.floor(shared.uTime.value * 5);
     const mix = real ? holo.uDepth.value : 0;

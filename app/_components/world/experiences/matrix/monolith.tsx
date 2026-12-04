@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { AdditiveBlending, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, PlaneGeometry, ShaderMaterial, Vector3 } from "three";
+import { glyphColor, type Mat3 } from "@/lib/construct-color";
 import { MONOLITH } from "@/lib/construct-layout";
 import { rampIndex, sampleMosaic, synopsisGlyphs, type Mosaic } from "@/lib/construct-mosaic";
 import type { GlyphAtlas } from "./glyphs";
@@ -9,8 +10,9 @@ import { GLSL_COMMON, coverPixels, type Shared } from "./shared";
 
 // The memory monolith: the title's cover as a tall glyph mosaic at the atrium's centre
 // (matrix.md "Cover-mosaic monolith"). One instanced quad per cell; each cell's glyph density and
-// brightness come from the cover's luminance and its colour leans 15% toward the cover's own;
-// bright cells stand forward. On assembly the cells fly from the rain to the grid, each after a
+// brightness come from the cover's luminance, and its colour is the cover's own under the green
+// memory tint (lib/construct-color.ts, Matrix 1d: a red cover reads red, not green); bright cells
+// stand forward. On assembly the cells fly from the rain to the grid, each after a
 // delay by noise. A novel's mosaic is written in its own synopsis: one character per cell, in
 // reading order.
 
@@ -79,7 +81,7 @@ void main() {
   float back = pow(vLum, 1.7) * 0.6 * vSettled;
   float a = (back + g * (0.08 + vLum * 1.25)) * shimmer * vFog * uDim;
   if (a < 0.003) discard;
-  vec3 col = mix(vColor, uHead, smoothstep(0.82, 1.0, vLum) * 0.5) * (1.0 + uHot * 0.5);
+  vec3 col = mix(vColor, uHead, smoothstep(0.9, 1.0, vLum) * 0.3) * (1.0 + uHot * 0.5);
   gl_FragColor = linearToOutputTexel(vec4(col, a));
 }`;
 
@@ -93,9 +95,9 @@ async function sample(cover: string | null, cols: number, rows: number): Promise
   } catch { return null; }
 }
 
-export default function Monolith({ cover, synopsis, novel, grid, atlas, shared, mono, glyphTint, onSampled }: {
+export default function Monolith({ cover, synopsis, novel, grid, atlas, shared, mono, glyphTint, tint, onSampled }: {
   cover: string | null; synopsis: string[]; novel: boolean; grid: [number, number]; atlas: GlyphAtlas; shared: Shared; mono: MonolithUniforms;
-  glyphTint: Vector3; onSampled?: () => void;
+  glyphTint: Vector3; tint: Mat3; onSampled?: () => void;
 }) {
   const [cols, rows] = grid;
   const [mosaic, setMosaic] = useState<{ key: string; m: Mosaic | null } | null>(null);
@@ -138,9 +140,9 @@ export default function Monolith({ cover, synopsis, novel, grid, atlas, shared, 
       // Noise delay: low frequency, so the cover settles in drifts rather than static.
       const delay = 0.5 + 0.5 * Math.sin(c * 0.37 + r * 0.21 + Math.sin(r * 0.13) * 3) * Math.cos(c * 0.11 - r * 0.29);
       data.set([glyph, l, Math.min(1, Math.max(0, delay * 0.7 + rnd() * 0.3)), rnd()], i * 4);
-      // 15% memory colour over phosphor green.
-      const tint = m ? [m.rgb[i * 3], m.rgb[i * 3 + 1], m.rgb[i * 3 + 2]] : [glyphTint.x, glyphTint.y, glyphTint.z];
-      color.set([glyphTint.x * 0.85 + tint[0] * 0.15, glyphTint.y * 0.85 + tint[1] * 0.15, glyphTint.z * 0.85 + tint[2] * 0.15], i * 3);
+      // The cover's own colour under the memory tint, at full value (the glyph's light is its
+      // luminance); no cover yet: phosphor.
+      color.set(m ? glyphColor([m.rgb[i * 3], m.rgb[i * 3 + 1], m.rgb[i * 3 + 2]], tint) : [glyphTint.x, glyphTint.y, glyphTint.z], i * 3);
     }
     g.setAttribute("aGrid", new InstancedBufferAttribute(gridA, 3));
     g.setAttribute("aStart", new InstancedBufferAttribute(start, 3));
@@ -154,7 +156,7 @@ export default function Monolith({ cover, synopsis, novel, grid, atlas, shared, 
     const mesh = new Mesh(g, mat);
     mesh.frustumCulled = false;
     return mesh;
-  }, [cols, rows, ready, mosaic, novel, synopsis, atlas, shared, mono, glyphTint]);
+  }, [cols, rows, ready, mosaic, novel, synopsis, atlas, shared, mono, glyphTint, tint]);
   useEffect(() => () => { mesh.geometry.dispose(); (mesh.material as ShaderMaterial).dispose(); }, [mesh]);
   return <primitive object={mesh} />;
 }
