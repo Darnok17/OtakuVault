@@ -4,8 +4,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Bloom, ChromaticAberration, EffectComposer, Noise, Vignette } from "@react-three/postprocessing";
 import { BlendFunction } from "postprocessing";
-import { Euler, Matrix4, PerspectiveCamera, Quaternion, Vector2, Vector3 } from "three";
-import { MONOLITH_CENTER, blockAt, neighbor, railStops, snapStop, stationPose, type Dir, type Target, type V3 } from "@/lib/construct-layout";
+import { Matrix4, PerspectiveCamera, Vector2, Vector3 } from "three";
+import { MONOLITH_CENTER, approachMode, lateralVia, neighbor, panePose, railStops, snapStop, stationPose, zoomPose, type Dir, type Target, type V3 } from "@/lib/construct-layout";
+import { svgColorMatrix } from "@/lib/construct-color";
+import { DRAG_RAD, KEY_STEP, SPIN, WHEEL_ZOOM, ZOOM_STEP, approach, approachFactor, hoverPose, keyAction, pinchDelta, spinBy, yawTo } from "@/lib/construct-interact";
 import { DEPTH_EASE, depthGate, depthMix, realDepth } from "@/lib/construct-depth";
 import { HOLO_POINTS, type HoloCloud } from "@/lib/construct-hologram";
 import { MOSAIC } from "@/lib/construct-mosaic";
@@ -35,7 +37,7 @@ import Monolith, { makeMonolith } from "./monolith";
 import Rain, { makeRain } from "./rain";
 import { useRecordDecode } from "./record";
 import { Rig, flightPath } from "./rig";
-import { ImageAtlas, makeShared, palette, put, type Shared } from "./shared";
+import { ImageAtlas, makeShared, palette, put, tintOf, type Shared } from "./shared";
 import { ConstructSound } from "./sound";
 import Streams, { makeStreams } from "./streams";
 
@@ -44,9 +46,12 @@ import Streams, { makeStreams } from "./streams";
 // stands at the centre as a memory monolith, and each sector is a room off the atrium. Everything
 // here is drawn from ./model.ts; this file holds the scene together: the camera and its input,
 // the director's timelines (intro, dive, surface, lateral, cross-title), the labels and the
-// record pane (the engine's focus panel, pinned beside the target).
+// record pane (the engine's focus panel, standing in the world beside the target on every
+// viewport: Matrix 1d), and handling things: hover lifts and turns them toward you, a hologram or
+// a cover turns by hand (drag, Q / E), and scroll, pinch or + / − move closer.
 
 const FOV = 50;
+const PANE_PX = { desktop: 360, phone: 340 }; // the record pane's width at rest, in CSS pixels
 const RAIN: Record<"high" | "mid" | "low", number> = { high: 40000, mid: 12000, low: 3000 };
 const phoneQuery = `(max-width:${PHONE_WIDTH}px)`;
 const subscribePhone = (cb: () => void) => { const mq = window.matchMedia(phoneQuery); mq.addEventListener("change", cb); return () => mq.removeEventListener("change", cb); };
@@ -78,6 +83,8 @@ type Live = {
   flying: boolean;
   holo: string | null; // the target whose dormant placeholder a materialized hologram replaces
   billboard: boolean; // the low tier: holograms are portrait billboards, not points
+  holoId: string | null; // the hologram standing (open), whether or not its points have built
+  realDepth: boolean; // it has the model's depth (it can be turned further)
 };
 
 export default function Construct(props: ExperienceProps & { theme: SceneTheme; atlas: GlyphAtlas }) {
@@ -168,6 +175,12 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
   const [sound] = useState(() => new ConstructSound(audio));
   useEffect(() => () => sound.dispose(), [sound]);
   const glyphTint = useMemo(() => new Vector3(pal.glyph.r, pal.glyph.g, pal.glyph.b), [pal]);
+  // The memory tint (lib/construct-color.ts): the same map in the shaders, the monolith's cover
+  // sampling and the record pane's images (an SVG filter).
+  const tint = useMemo(() => tintOf(pal), [pal]);
+  // Handling things: each one's smoothed hover (0..1), its lift now (labels follow it), and how
+  // far it has been turned by hand.
+  const [feel] = useState(() => ({ hot: new Map<string, number>(), lift: new Map<string, number>(), spin: new Map<string, number>() }));
 
   // Images: everything in the model in one atlas, the open chamber's in its own.
   const atlasWorld = useMemo(() => new ImageAtlas(model.images.map((i) => i.url).filter((u): u is string => !!u), phone), [model, phone]);
@@ -182,13 +195,14 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
   useEffect(() => { if (chamber) atlasChamber.load(chamber.images.map((i) => i.url)); }, [chamber, atlasChamber]);
 
   // Everything the frame loop and the timelines read, current as of the last commit.
-  const live = useRef<Live>({ location, place, model, chamber, marks, reduced, frozen: clock.frozen, doorLit: 1, coreLit: 1, paneLit: 0, flying: false, holo: null, billboard: false });
+  const live = useRef<Live>({ location, place, model, chamber, marks, reduced, frozen: clock.frozen, doorLit: 1, coreLit: 1, paneLit: 0, flying: false, holo: null, billboard: false, holoId: null, realDepth: false });
   useLayoutEffect(() => {
     const l = live.current;
     l.location = location; l.place = place; l.model = model; l.chamber = chamber; l.marks = marks; l.reduced = reduced; l.frozen = clock.frozen;
     l.billboard = low;
+    l.holoId = holoAt?.id ?? null; l.realDepth = realNow != null;
     rig.setStation(placeKey(location) + (chamber ? "+c" : ""), place.station);
-  }, [location, place, model, chamber, marks, reduced, clock.frozen, rig, low]);
+  }, [location, place, model, chamber, marks, reduced, clock.frozen, rig, low, holoAt, realNow]);
 
   const setHovered = useWorldHover((s) => s.setHovered);
   const camRef = useRef<PerspectiveCamera | null>(null);
@@ -223,17 +237,34 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     return node?.detail.type === "title" ? live.current.marks?.[node.detail.anilistId] : undefined;
   }, [graph, chamber]);
 
-  const imageLook = useCallback((it: ImageItem): ImageLook => {
+  // A thing's hover lift and turn toward the camera this frame (lib/construct-interact.ts), the
+  // same for its picture, its frame of light and its label. Under reduced motion nothing moves by
+  // itself; only the turn by hand stays.
+  const handle = useCallback((id: string, pos: V3, front: boolean, goal: number, dt: number, cam: Vector3) => {
+    const l = live.current;
+    const h = approach(feel.hot.get(id) ?? 0, goal, dt, 12);
+    feel.hot.set(id, h);
+    const near = approachFactor(Math.hypot(cam.x - pos[0], cam.y - pos[1], cam.z - pos[2]));
+    const pose = hoverPose(h, front ? yawTo(pos, [cam.x, cam.y, cam.z]) : 0, near, l.reduced);
+    feel.lift.set(id, pose.lift);
+    return { ...pose, near };
+  }, [feel]);
+
+  const imageLook = useCallback((it: ImageItem, dt: number, cam: Vector3): ImageLook => {
     const l = live.current;
     const hot = useWorldHover.getState().hovered;
     const base = it.id.split("#")[0];
     const sel = l.location.node === base || l.location.work === base;
     const isHot = hot === base;
+    const here = it.space === l.place.space;
+    const pose = here && it.id === base ? handle(base, it.pos, it.facing === "front", isHot ? 1 : sel ? 0.5 : 0, dt, cam) : { lift: feel.lift.get(base) ?? 0, yaw: 0, near: 0 };
+    const yaw = pose.yaw + (feel.spin.get(base) ?? 0);
     let lit = it.lit, fill = 0, wire = false;
     if (it.mode === "holo") {
       // Opened, it lights into the portrait billboard only on the low tier; elsewhere it stays
-      // dormant until the point hologram replaces it.
-      lit = sel ? (l.billboard ? 1 : Math.max(it.lit, 0.3)) : isHot ? Math.max(it.lit, 0.6) : it.lit;
+      // dormant until the point hologram replaces it. Coming near wakes it a little.
+      const woke = Math.min(0.6, it.lit + pose.near * 0.3);
+      lit = sel ? (l.billboard ? 1 : Math.max(woke, 0.3)) : isHot ? Math.max(woke, 0.6) : woke;
       // A voice actor in focus lights the characters they voice.
       const va = hot ?? l.location.node;
       if (va && hubNodeLinks.get(va)?.includes(it.id)) lit = Math.max(lit, 0.75);
@@ -251,8 +282,12 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     const hide = it.mode === "holo" && l.holo === it.id ? Math.min(1, holo.uBuild.value * 3) : 0;
     // In the Relay, a voice actor in focus stands alone: the transmitters round them step well back.
     const step = it.mode === "panel" && it.space === "cast" ? 0.3 : 0.6;
-    return { lit: sel && it.mode !== "holo" ? Math.max(lit, 1) : someone && !isHot && !sel ? lit * step : lit, hot: isHot ? 1 : 0, fill, wire, hide };
-  }, [hubNodeLinks, markOfNode, graph.anilistId, holo]);
+    if (it.mode !== "holo") lit = Math.min(1, lit + pose.near * 0.15);
+    return {
+      lit: sel && it.mode !== "holo" ? Math.max(lit, 1) : someone && !isHot && !sel ? lit * step : lit, hot: isHot ? 1 : 0, fill, wire, hide,
+      yaw, lift: pose.lift, near: pose.near,
+    };
+  }, [hubNodeLinks, markOfNode, graph.anilistId, holo, handle, feel]);
 
   const volFill = useMemo(() => {
     const m = marks?.[graph.anilistId];
@@ -260,9 +295,8 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     if (!m || !n) return 0;
     return m.status === "completed" ? n : m.total > 0 ? Math.round((m.progress / m.total) * n) : 0;
   }, [marks, graph.anilistId, model]);
-  const blocks = useMemo(() => new Map(model.readout.blocks.map((b) => [b.target.id, b])), [model]);
   const time = useCallback(() => shared.uTime.value, [shared]);
-  const glowLook = useCallback((it: GlowItem): GlowLook => {
+  const glowLook = useCallback((it: GlowItem, dt: number, cam: Vector3): GlowLook => {
     const l = live.current;
     const hot = useWorldHover.getState().hovered;
     const isHot = it.id != null && (hot === it.id || l.location.node === it.id);
@@ -274,9 +308,13 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     // The readout (bands, gauges, data blocks, the volume stack) wraps the monolith only while you focus it.
     else if (it.space === "atrium" && it.id != null) intensity *= l.location.hub === "details" ? 1 : 0;
     const value = vol ? (Number(it.id!.slice(4)) < volFill ? 1 : 0) : it.value;
-    const b = it.id ? blocks.get(it.id) : undefined;
-    return { intensity, hot: isHot ? 1 : 0, value, pos: b ? blockAt(b, time()) : undefined };
-  }, [volFill, blocks, time]);
+    // Frames, gauges and ports (slabs, chips, data blocks, exit nodes) lift and turn to you on
+    // hover; doorways, floors and pedestals stay put.
+    const moves = it.id != null && !door && !vol && (it.shape === "frame" || it.shape === "gauge" || it.shape === "port") && it.space === l.place.space;
+    if (!moves) return { intensity, hot: isHot ? 1 : 0, value };
+    const pose = handle(it.id!, it.pos, true, hot === it.id ? 1 : l.location.node === it.id ? 0.5 : 0, dt, cam);
+    return { intensity, hot: isHot ? 1 : 0, value, pos: pose.lift ? [it.pos[0], it.pos[1] + pose.lift, it.pos[2]] : undefined, yaw: pose.yaw };
+  }, [volFill, handle]);
 
   const labelMarks = useMemo(() => {
     const out: Record<string, string | undefined> = {};
@@ -311,17 +349,18 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       const others = spec.space === "cast" && loc.person == null ? 0.18 : 0.45;
       return loc.node || loc.work ? (spec.id === loc.node || spec.id === loc.work || spec.id === hot ? 1 : others) : 1;
     };
+    // A lifted thing's label rises with it.
     f.posOf = (spec) => {
-      const b = blocks.get(spec.id);
-      return b && spec.space === "atrium" ? blockAt(b, shared.uTime.value) : spec.pos;
+      const lift = feel.lift.get(spec.id) ?? 0;
+      return lift > 1e-3 ? [spec.pos[0], spec.pos[1] + lift, spec.pos[2]] : spec.pos;
     };
     f.box = (id) => {
       const t = live.current.place.targets.find((x) => x.id === id);
       if (!t) return null;
-      const b = blocks.get(id);
-      return { pos: b ? blockAt(b, shared.uTime.value) : t.pos, half: t.half };
+      const lift = feel.lift.get(id) ?? 0;
+      return { pos: lift > 1e-3 ? [t.pos[0], t.pos[1] + lift, t.pos[2]] : t.pos, half: t.half };
     };
-  }, [reduced, blocks, shared]);
+  }, [reduced, feel]);
 
   /* ---------- aiming, picking and activating ---------- */
 
@@ -333,18 +372,34 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     const w = el.clientWidth, h = el.clientHeight;
     const v = new Vector3(), out: { id: string; x: number; y: number; r: [number, number]; d: number }[] = [];
     const focal = h / 2 / Math.tan((cam.fov * Math.PI) / 360);
-    const time = shared.uTime.value;
-    const targets = live.current.place.space === "atrium" && live.current.location.hub === "details" ? readoutTargets(live.current.model, time) : live.current.place.targets;
+    const targets = live.current.place.space === "atrium" && live.current.location.hub === "details" ? readoutTargets(live.current.model) : live.current.place.targets;
     for (const t of targets) {
       v.set(...t.pos).applyMatrix4(cam.matrixWorldInverse);
       const d = -v.z;
       if (d < 0.2) continue;
       v.set(...t.pos).project(cam);
-      if (Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) continue;
+      // A little past the screen's edges too: the arrow keys reach the next thing along a row,
+      // and the camera follows (aimFollow).
+      if (Math.abs(v.x) > 2.2 || Math.abs(v.y) > 1.6) continue;
       out.push({ id: t.id, x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h, r: [Math.max(12, (t.half[0] * focal) / d), Math.max(12, (t.half[1] * focal) / d)], d });
     }
     return out;
-  }, [shared]);
+  }, []);
+
+  // For automated checks (scripts/world-matrix-interact.mjs): what's aimed, how far it has lifted,
+  // what has been turned by hand, how close the camera has come, and where things are on screen.
+  const probeRef = useRef<() => unknown>(() => null);
+  useEffect(() => {
+    probeRef.current = () => {
+      const hot = useWorldHover.getState().hovered;
+      const r = (v: number) => Math.round(v * 1000) / 1000;
+      return {
+        hovered: hot, lift: r(hot ? feel.lift.get(hot) ?? 0 : 0), spin: Object.fromEntries([...feel.spin].map(([k, v]) => [k, r(v)])),
+        holoSpin: r(holo.spin.value), zoom: r(rig.zoom), dolly: r(rig.dolly), cam: rig.pos.toArray().map(r),
+        targets: projectTargets().filter((p) => p.x >= 0 && p.y >= 0).map((p) => ({ id: p.id, x: Math.round(p.x), y: Math.round(p.y) })),
+      };
+    };
+  }, [feel, holo, rig, projectTargets]);
 
   const pick = useCallback((x: number, y: number) => {
     let best: string | null = null, score = Infinity;
@@ -375,12 +430,57 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     go({ hub: loc.hub, node: id, person: null, work: null });
   }, [go, graph]);
 
-  const down = useRef<{ x: number; y: number; id: number; moved: boolean; touch: boolean; lx: number; ly: number; t: number; v: number } | null>(null);
+  // Turning by hand: the open hologram, or a cover (a mosaic monolith), within what it bears.
+  const covers = useMemo(() => new Set([...model.images, ...(chamber?.images ?? [])].filter((i) => i.mode === "mosaic").map((i) => i.id)), [model, chamber]);
+  const turnable = useCallback((id: string | null) => !!id && (id === live.current.holoId || covers.has(id)), [covers]);
+  const turnBy = useCallback((id: string, delta: number) => {
+    const l = live.current;
+    const isHolo = id === l.holoId;
+    const limit = isHolo ? (l.realDepth ? SPIN.holoReal : SPIN.holo) : SPIN.cover;
+    const v = spinBy(feel.spin.get(id) ?? 0, delta, limit);
+    feel.spin.set(id, v);
+    if (isHolo) put(holo.spin, v);
+  }, [feel, holo]);
+  // What Q / E turn: the hologram standing, else the aimed cover, else the open one.
+  const turnTarget = useCallback(() => {
+    const l = live.current;
+    if (l.holoId) return l.holoId;
+    const hot = useWorldHover.getState().hovered;
+    if (turnable(hot)) return hot;
+    const open = l.location.work ?? l.location.node;
+    return turnable(open) ? open : null;
+  }, [turnable]);
+  // The keyboard's aim along a sideways rail (the Relay's front row, the Timeline Rail, a phone's
+  // carousel): the camera glides to keep the aimed thing in front of you (a cut under reduced
+  // motion, which the rig takes at once).
+  const aimFollow = useCallback((id: string) => {
+    const l = live.current;
+    const s = l.place.station;
+    if (l.location.node || l.location.work || approachMode(s) !== "zoom") return;
+    if (Math.hypot(s.rail[1][0] - s.rail[0][0], s.rail[1][1] - s.rail[0][1], s.rail[1][2] - s.rail[0][2]) < 0.5) return;
+    const t = l.place.targets.find((x) => x.id === id);
+    if (t) rig.setDolly(railStops(s, [t.pos])[0]);
+  }, [rig]);
+
+  const down = useRef<{ x: number; y: number; id: number; moved: boolean; touch: boolean; lx: number; ly: number; t: number; v: number; turn: string | null } | null>(null);
+  // Fingers on the screen, for the pinch (two of them: closer or back).
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const pinchAt = useRef(0);
+  const spread = () => { const [a, b] = [...touches.current.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    down.current = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId, moved: false, touch: e.pointerType !== "mouse", t: e.timeStamp, v: 0 };
+    if (e.pointerType === "touch") {
+      touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.current.size >= 2) { down.current = null; pinchAt.current = spread(); e.currentTarget.setPointerCapture(e.pointerId); return; }
+    }
+    // Pressing on something that turns by hand turns it; anywhere else the drag looks around
+    // (or, by touch, moves along the rail).
+    const rect = e.currentTarget.getBoundingClientRect();
+    const under = director.isIntro() ? null : pick(e.clientX - rect.left, e.clientY - rect.top);
+    down.current = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId, moved: false, touch: e.pointerType !== "mouse", t: e.timeStamp, v: 0, turn: turnable(under) ? under : null };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
+  const lift = (e: ReactPointerEvent<HTMLDivElement>) => { touches.current.delete(e.pointerId); if (touches.current.size < 2) pinchAt.current = 0; };
   const railDir = useCallback(() => {
     // The station's rail on screen: dragging along it dollies (the elevator, the carousel).
     const cam = camRef.current, s = live.current.place.station;
@@ -396,11 +496,21 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = down.current;
     const rect = e.currentTarget.getBoundingClientRect();
+    if (touches.current.has(e.pointerId)) {
+      touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.current.size >= 2) {
+        const now = spread();
+        rig.approach(pinchDelta(pinchAt.current, now));
+        pinchAt.current = now;
+        return;
+      }
+    }
     if (d && d.id === e.pointerId) {
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) d.moved = true;
       if (d.moved) {
         const mx = e.clientX - d.lx, my = e.clientY - d.ly;
         d.lx = e.clientX; d.ly = e.clientY;
+        if (d.turn) { turnBy(d.turn, mx * DRAG_RAD); d.t = e.timeStamp; return; }
         const rail = d.touch ? railDir() : null;
         // Touch drags along the rail (and swipes up the shaft); a mouse drag turns the head.
         if (rail) {
@@ -422,8 +532,10 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     e.currentTarget.style.cursor = id ? "pointer" : "";
   };
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    lift(e);
     const d = down.current;
     down.current = null;
+    if (d && d.id === e.pointerId && d.moved && d.turn) return;
     if (d && d.id === e.pointerId && d.moved && d.touch) { swiped(d, e.clientX - d.x, e.clientY - d.y); return; }
     if (!d || d.id !== e.pointerId || d.moved) return;
     const rect = e.currentTarget.getBoundingClientRect();
@@ -456,7 +568,8 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     rig.setDolly(at[i]);
     setHovered(stops.ids[i]);
   };
-  const onWheel = useCallback((e: WheelEvent) => { e.preventDefault(); rig.move(e.deltaY * 0.0012); }, [rig]);
+  // Scroll: closer (down, as walking in) or back (lib/construct-interact.ts).
+  const onWheel = useCallback((e: WheelEvent) => { e.preventDefault(); rig.approach(e.deltaY * WHEEL_ZOOM); }, [rig]);
   const wrapRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = wrapRef.current;
@@ -467,7 +580,8 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
 
   // Keys: arrows move the reticle in the room's own spatial order (in the Memory Hall, and
   // anywhere a node is open, they walk to the next one); Enter jacks in; Shift+arrows turn the
-  // head. Esc, T, M and S are the engine's.
+  // head; Q / E (or [ / ]) turn the hologram or cover; + / − move closer and back. Esc, T, M and
+  // S are the engine's.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -477,6 +591,13 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       const dirs: Record<string, Dir> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
       const dir = dirs[e.key];
       const loc = live.current.location;
+      const act = keyAction(e.key);
+      if (act) {
+        e.preventDefault();
+        if ("zoom" in act) rig.approach(act.zoom * ZOOM_STEP);
+        else { const id = turnTarget(); if (id) turnBy(id, act.rotate * KEY_STEP); }
+        return;
+      }
       if (dir) {
         e.preventDefault();
         if (e.shiftKey) { rig.turn(dir === "left" ? 0.12 : dir === "right" ? -0.12 : 0, dir === "up" ? 0.08 : dir === "down" ? -0.08 : 0); return; }
@@ -493,6 +614,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
           return;
         }
         setHovered(next);
+        aimFollow(next);
         button?.focus();
         return;
       }
@@ -507,7 +629,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [director, projectTargets, activate, setHovered, rig]);
+  }, [director, projectTargets, activate, setHovered, rig, turnTarget, turnBy, aimFollow]);
   // A new place: coming back out aims what you came from; going in aims nothing, except from the
   // keyboard, where the first thing is aimed and its QuickNav button focused, so Tab → arrows →
   // Enter → Esc never strands focus on the page body.
@@ -532,6 +654,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     else if (loc.node && loc.person == null) aim = loc.work ?? loc.node;
     else if (keyboard.current) aim = l.place.targets[0]?.id ?? null;
     setHovered(aim);
+    if (aim && keyboard.current) aimFollow(aim);
     if (!keyboard.current || !aim) return;
     // The QuickNav lists the new place's buttons once the move has landed: wait for this one.
     const sel = `.ow-a11y [data-target="${CSS.escape(aim)}"]`;
@@ -550,7 +673,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     };
     raf = requestAnimationFrame(tryFocus);
     return () => cancelAnimationFrame(raf);
-  }, [location.hub, location.node, location.person, location.work, setHovered, director]);
+  }, [location.hub, location.node, location.person, location.work, setHovered, director, aimFollow]);
 
   // "Trace signal": a person's web loads after the dive to their node; once it's there the camera
   // rides their outgoing stream out through the wall into the side chamber.
@@ -636,6 +759,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
     if (!holoNow || !holoAt) return;
     const l = live.current;
     l.holo = holoAt.id;
+    put(holo.spin, feel.spin.get(holoAt.id) ?? 0);
     metric("hologram", { id: holoAt.id, points: holoNow.count, tier: holoTier });
     const tl = gsap.timeline();
     if (l.reduced) {
@@ -671,7 +795,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       put(rain.uHaltAmt, 0); put(rain.uPull, 0);
       l.holo = null;
     };
-  }, [holoNow, holoAt, holoTier, holo, rain, rig, flash, sound, director, phone, wowAt]);
+  }, [holoNow, holoAt, holoTier, holo, rain, rig, flash, sound, director, phone, wowAt, feel]);
 
   // The swap to real depth: once the figure has finished building (a stored map can arrive
   // before it starts), the points ease from the fake relief to the model's shape over ~600 ms,
@@ -755,6 +879,15 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
           const a = stationPose(from.station).pos, b = dest.pos;
           via.push([a[0], a[1] + 14, a[2]], [b[0], b[1] + 14, b[2]]);
           dur = 1.4; iris = true;
+        }
+      }
+      // Between two things in one space, the camera glides back and up through the room and in
+      // again rather than sliding straight across (lib/construct-layout.ts lateralVia).
+      if (from.space === to.space && t.kind === "lateral") {
+        const home = to.space === "person" ? l.chamber?.station : to.space === "atrium" ? l.model.atrium.detailsStation : t.to.hub ? l.model.rooms[t.to.hub]?.station : null;
+        if (home) {
+          via.push(...lateralVia([rig.pos.x, rig.pos.y, rig.pos.z], dest.pos, stationPose(home).pos));
+          if (via.length) dur = 0.8;
         }
       }
       const f = flightPath(rig.pos, rig.look, via, dest);
@@ -868,25 +1001,32 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
   const revealed = useSyncExternalStore(director.subscribe, director.revealed, () => null);
   const onTyping = useCallback((chars: number, duration: number) => sound.typing(chars, duration), [sound]);
   useRecordDecode({ panel: panelEl, revealKey: revealed ? placeKey(revealed) : "", reduced, phone, onTyping });
+  // Matrix 1d: the record stands in the world next to the thing it describes, on every viewport
+  // (no panel or sheet over the scene). It is placed from the station's resting view (the head
+  // turn doesn't drag it along; moving closer does), right of the target on desktop and under it
+  // on phones (lib/construct-layout.ts panePose), and it may only grow as tall as stays on screen
+  // (the rest scrolls inside it).
+  const paneMax = useRef(0);
+  const scratch = useMemo(() => ({ r: new Vector3(), u: new Vector3(), n: new Vector3(), m: new Matrix4() }), []);
   const panePlace = useCallback((): PlanePlace | null => {
     const cam = camRef.current;
     const l = live.current;
     if (!cam || !l.location.hub) return null;
     const p = stationPose(l.place.station, rig.dolly);
-    const pos = new Vector3(...p.pos), look = new Vector3(...p.look);
-    const d = 3.4;
-    const m = new Matrix4().lookAt(pos, look, new Vector3(0, 1, 0));
-    const q = new Quaternion().setFromRotationMatrix(m);
-    const tanV = Math.tan((FOV * Math.PI) / 360), tanH = tanV * cam.aspect;
-    // In the station camera's frame: right of centre, just under the HUD, tilted 12° toward it.
-    const local = new Vector3(Math.min(0.5, 0.2 + 0.25 * (cam.aspect / 1.6)) * d * tanH, 0.62 * d * tanV, -d);
-    const at = pos.clone().add(local.applyQuaternion(q));
-    const rot = q.clone().multiply(new Quaternion().setFromEuler(new Euler(0, (-12 * Math.PI) / 180, 0)));
-    const el = document.querySelector<HTMLElement>(".cx-canvas");
-    const h = el?.clientHeight ?? 800;
-    const width = (360 * 2 * d * tanV) / h;
-    return { matrix: new Matrix4().compose(at, rot, new Vector3(1, 1, 1)), width, opacity: l.paneLit };
-  }, [rig]);
+    const eye = rig.zoom > 0 ? zoomPose(p.pos, p.look, rig.zoom) : p.pos;
+    const id = l.location.person != null ? l.location.work : l.location.node;
+    const t = id ? l.place.targets.find((x) => x.id === id) ?? null : null;
+    const h = document.querySelector<HTMLElement>(".cx-canvas")?.clientHeight ?? 800;
+    const phoneNow = l.model.phone;
+    const pose = panePose({ eye, look: p.look, fov: FOV, aspect: cam.aspect, viewH: h, target: t, px: phoneNow ? PANE_PX.phone : PANE_PX.desktop, phone: phoneNow, side: l.location.hub === "details" ? "right" : "left" });
+    const { r, u, n, m } = scratch;
+    r.set(...pose.right); u.set(...pose.up); n.crossVectors(r, u);
+    m.makeBasis(r, u, n).setPosition(...pose.pos);
+    const max = Math.round(pose.maxHeight);
+    if (panelEl && Math.abs(paneMax.current - max) > 4) { paneMax.current = max; panelEl.style.setProperty("max-height", `${max}px`); }
+    return { matrix: m, width: pose.width, opacity: l.paneLit };
+  }, [rig, panelEl, scratch]);
+  useEffect(() => () => { panelEl?.style.removeProperty("max-height"); paneMax.current = 0; }, [panelEl]);
 
   /* ---------- the scene ---------- */
 
@@ -899,7 +1039,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
 
   return (
     <div className="cx-stage" ref={wrapRef} tabIndex={-1} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
-      onPointerCancel={() => { down.current = null; }} onPointerLeave={() => { if (useWorldHover.getState().hovered && !down.current) setHovered(null); }}>
+      onPointerCancel={(e) => { down.current = null; lift(e); }} onPointerLeave={() => { if (useWorldHover.getState().hovered && !down.current) setHovered(null); }}>
       <Canvas className="ow-canvas cx-canvas" dpr={[1, phone ? Math.min(tier.dpr, 1.25) : tier.dpr]} flat
         camera={{ fov: FOV, near: 0.1, far: 400, position: [0, 3, 22] }}
         gl={{ antialias: !low, powerPreference: "high-performance", alpha: false }}
@@ -909,7 +1049,7 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
         <Rain count={rainCount} screen={low} shared={shared} rain={rain} />
         {model.spaces.map((s) => <Floor key={s.key} space={s} shared={shared} />)}
         <Monolith cover={graph.cover} synopsis={graph.synopsis} novel={graph.entryType === "novel"} grid={mosaic} atlas={atlas}
-          shared={shared} mono={mono} glyphTint={glyphTint} onSampled={onSampled} />
+          shared={shared} mono={mono} glyphTint={glyphTint} tint={tint} onSampled={onSampled} />
         <Glow items={model.glows} shared={shared} look={glowLook} time={time} />
         <Images items={model.images} atlas={atlasWorld} shared={shared} look={imageLook} />
         {chamber && <Images items={chamber.images} atlas={atlasChamber} shared={shared} look={imageLook} />}
@@ -919,8 +1059,8 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
         <Streams streams={model.streams} owners={owners} atlas={atlas} shared={shared} su={su} plain={low} />
         <Dissolve shared={shared} du={du} />
         <Driver liveRef={live} rig={rig} shared={shared} rain={rain} speed={speed} su={su} owners={owners} mono={mono} sound={sound} phone={phone}
-          syncRef={labelSync} frameRef={labelFrame} glitchRef={runGlitch} ready={sampled} onReady={onReady} />
-        <PlaneSurface el={panelEl} place={panePlace} enabled={!phone && !!location.hub} />
+          syncRef={labelSync} frameRef={labelFrame} glitchRef={runGlitch} probeRef={probeRef} ready={sampled} onReady={onReady} />
+        <PlaneSurface el={panelEl} place={panePlace} pxWidth={phone ? PANE_PX.phone : PANE_PX.desktop} enabled={!!location.hub} />
         <Post tier={tierName} quality={quality} fx={motion.fx} reduced={reduced} />
         <Governor paused={clock.frozen != null} />
         <WorldStats />
@@ -929,6 +1069,10 @@ export default function Construct(props: ExperienceProps & { theme: SceneTheme; 
       <div className="cx-terminal" ref={termRef} aria-hidden="true">{terminal.map((_, i) => <p key={i} />)}</div>
       <div className="cx-fade" ref={fadeRef} aria-hidden="true" />
       <div className="cx-iris" ref={irisRef} aria-hidden="true" />
+      {/* The memory tint for the record pane's images (covers, portraits): their own colours under green. */}
+      <svg className="cx-defs" width="0" height="0" aria-hidden="true" focusable="false">
+        <filter id="cx-tint" colorInterpolationFilters="linearRGB"><feColorMatrix type="matrix" values={svgColorMatrix(tint)} /></filter>
+      </svg>
     </div>
   );
 }
@@ -964,13 +1108,14 @@ function Post({ tier, quality, fx, reduced }: { tier: "high" | "mid" | "low"; qu
 
 // The frame loop: the clock, the rain's fall, the camera, fog, the streams' focus, the
 // ambient glitch and the labels. Mounted after everything that moves.
-function Driver({ liveRef, rig, shared, rain, speed, su, owners, mono, sound, phone, syncRef, frameRef, glitchRef, ready, onReady }: {
+function Driver({ liveRef, rig, shared, rain, speed, su, owners, mono, sound, phone, syncRef, frameRef, glitchRef, probeRef, ready, onReady }: {
   liveRef: React.RefObject<Live>; rig: Rig; shared: Shared; rain: ReturnType<typeof makeRain>; speed: { value: number };
   su: ReturnType<typeof makeStreams>; owners: string[]; mono: ReturnType<typeof makeMonolith>; sound: ConstructSound; phone: boolean;
   syncRef: LabelSync; frameRef: React.RefObject<LabelFrame>; glitchRef: React.RefObject<(burst?: boolean) => void>;
-  ready: boolean; onReady: () => void;
+  probeRef: React.RefObject<() => unknown>; ready: boolean; onReady: () => void;
 }) {
   const frames = useRef(0);
+  const probeTick = useRef(0);
   const started = useRef(0);
   const nextGlitch = useRef(3);
   const close = useMemo(() => ({ pos: new Vector3(0, MONOLITH_CENTER[1], 7.5), look: new Vector3(...MONOLITH_CENTER) }), []);
@@ -1007,6 +1152,7 @@ function Driver({ liveRef, rig, shared, rain, speed, su, owners, mono, sound, ph
     const f = frameRef.current;
     if (f) { f.camera = cam; f.hot = hot; f.fog = shared.uFog.value; }
     syncRef.current?.();
+    if (TEST_HOOKS && frames.current >= 3 && ++probeTick.current % 6 === 0) metric("handle", probeRef.current?.());
     if (!started.current) started.current = performance.now();
     if (frames.current < 3) frames.current++;
     if (frames.current === 3 && (ready || performance.now() - started.current > 3000)) { frames.current = 4; onReady(); }

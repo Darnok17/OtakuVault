@@ -855,6 +855,14 @@ a.nt-title:hover{color:var(--acc-3);}
   }
   .ow-panel[data-placement="surface"][data-placed]{visibility:visible;}
 }
+/* An experience that places the panel in its scene on every viewport (meta.diegetic): no side
+   panel and no bottom sheet, phones included. Same pinning as "surface"; it beats the phone
+   sheet's rules by specificity. */
+.ow-panel[data-diegetic]{
+  left:0;top:0;right:auto;bottom:auto;width:360px;max-height:520px;transform:none;transform-origin:0 0;
+  animation:none;transition:none;visibility:hidden;will-change:transform;
+}
+.ow-panel[data-diegetic][data-placed]{visibility:visible;}
 .ow-card.bp-node{height:auto;max-height:100%;overflow:auto;gap:.5rem;padding:16px 16px 14px;box-shadow:var(--shadow-elev-2);}
 .ow-card-img{display:block;width:100%;height:180px;border-radius:calc(6px * var(--r-k));object-fit:cover;object-position:top;flex-shrink:0;}
 .ow-card .bp-tag{font-family:var(--font-mono),var(--font-noto-jp),monospace;}
@@ -970,6 +978,7 @@ a.nt-title:hover{color:var(--acc-3);}
   .ow-panel[data-sheet="peek"] .ow-card-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;}
   .ow-card-img{height:110px;}
   .ow-card-person .ow-card-img{display:none;} /* the person is the disc at the web's centre; phones need the room */
+  .ow-panel[data-diegetic] .ow-card.bp-node{padding-top:14px;border-radius:calc(8px * var(--r-k));} /* no sheet handle above it */
   .ow-hint{display:none;}
   .ow-outline[data-open]{padding:.75rem 1rem 6rem;}
   .ow-world:has(.ow-panel) .ow-outline[data-open]{padding-right:1rem;padding-bottom:12rem;}

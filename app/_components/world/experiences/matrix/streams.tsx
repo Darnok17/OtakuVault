@@ -32,7 +32,7 @@ void main() {
   vU = uv.x;
   vec4 mv = viewMatrix * modelMatrix * vec4(position, 1.0);
   // With an actor in focus, everyone else's streams step back.
-  vFog = fogOf(-mv.z) * uLit * (uHot >= 0.0 && vHot < 0.5 ? 0.3 : 1.0);
+  vFog = fogOf(-mv.z) * uLit * (vHot < 0.5 ? 0.3 : 1.0);
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -75,7 +75,8 @@ void main() {
   vGlyph = aPacket.z + floor(hash11(aPacket.y * 31.0 + floor(uTime * 4.0 + aPacket.y * 9.0)) * aPacket.w);
   vec4 mv = viewMatrix * vec4(p, 1.0);
   mv.xy += position.xy * (0.17 + hot * 0.06);
-  float calm = uHot >= 0.0 && hot < 0.5 ? 0.25 : 1.0;
+  // Matrix 1d: calm until their voice actor is aimed at or open (the grid already shows who voices whom).
+  float calm = hot < 0.5 ? 0.25 : 1.0;
   vA = fogOf(-mv.z) * (0.45 + hot * 0.7) * smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.9, t) * uLit * calm;
   gl_Position = projectionMatrix * mv;
 }`;

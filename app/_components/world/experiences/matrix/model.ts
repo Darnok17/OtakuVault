@@ -1,6 +1,6 @@
 import { hubSize, personIdOf, type Hub, type HubId, type TitleGraph, type WebNode } from "@/lib/title-graph";
 import {
-  MONOLITH, SLAB, atriumLayout, blockAt, chamberLayout, focusStation, readoutLayout, roomLayout, stationPose,
+  MONOLITH, SLAB, atriumLayout, chamberLayout, focusStation, readoutLayout, roomLayout, stationPose,
   type Atrium, type Chamber, type Readout, type Room, type Station, type Target, type V3,
 } from "@/lib/construct-layout";
 import { glyphSetFor, type GlyphSet } from "@/lib/construct-mosaic";
@@ -81,7 +81,7 @@ export function buildModel(graph: TitleGraph, phone: boolean): ConstructModel {
   const atrium = atriumLayout(graph, phone);
   const details = graph.hubs.find((h) => h.id === "details")!;
   const print = graph.entryType !== "anime";
-  const readout = readoutLayout(details, print);
+  const readout = readoutLayout(details, print, phone);
   const rooms: Partial<Record<HubId, Room>> = {};
   for (const door of atrium.doors) rooms[door.hub] = roomLayout(graph, graph.hubs.find((h) => h.id === door.hub)!, door, phone);
 
@@ -104,18 +104,24 @@ export function buildModel(graph: TitleGraph, phone: boolean): ConstructModel {
   }
 
   /* the readout round the monolith (Details) */
+  // Genres: a row of chips along the monolith's base (one line of light each, no rings).
   for (const g of readout.genres) {
-    glows.push({ id: g.target.id, space: "atrium", shape: "ring", pos: [0, g.y, 0], size: [g.radius * 2, g.radius * 2], rot: [-Math.PI / 2, 0, 0], value: 0.015, intensity: 0.8 });
-    labels.push({ id: g.target.id, space: "atrium", kind: "fact", text: g.target.node!.label, sub: g.target.node!.sub ?? undefined, pos: g.target.pos, dy: 0 });
+    const t = g.target;
+    glows.push({ id: t.id, space: "atrium", shape: "frame", pos: t.pos, size: [t.half[0] * 2, t.half[1] * 2], rot: [0, 0, 0], intensity: 0.7 });
+    labels.push({ id: t.id, space: "atrium", kind: "fact", text: t.node!.label, pos: t.pos, dy: 0 });
   }
-  for (const g of readout.gauges) {
-    glows.push({ id: g.target.id, space: "atrium", shape: "gauge", pos: g.target.pos, size: [0.3, g.target.half[1] * 2], rot: [0, Math.atan2(g.target.pos[0], g.target.pos[2]), 0], value: g.value, intensity: 1 });
-    labels.push({ id: g.target.id, space: "atrium", kind: "fact", text: g.target.node!.label, sub: g.target.node!.sub ?? undefined, pos: g.target.pos, dy: -g.target.half[1] - 0.25 });
-  }
+  // Stats: a row of gauges to the monolith's left (phones: in front), read over their tops and
+  // under their feet in turn, so neighbouring readings never collide.
+  readout.gauges.forEach((g, i) => {
+    const t = g.target;
+    glows.push({ id: t.id, space: "atrium", shape: "gauge", pos: t.pos, size: [0.3, t.half[1] * 2], rot: [0, 0, 0], value: g.value, intensity: 1 });
+    labels.push({ id: t.id, space: "atrium", kind: "fact", text: t.node!.label, sub: t.node!.sub ?? undefined, pos: t.pos, dy: i % 2 ? t.half[1] + 0.3 : -t.half[1] - 0.25 });
+  });
+  // Studios or publication: still data blocks in a row over the gauges.
   for (const b of readout.blocks) {
-    const at = blockAt(b, 0);
-    glows.push({ id: b.target.id, space: "atrium", shape: "frame", pos: at, size: [1.1, 0.44], rot: [0, 0, 0], intensity: 0.9 });
-    labels.push({ id: b.target.id, space: "atrium", kind: "fact", text: b.target.node!.label, sub: b.target.node!.sub ?? undefined, pos: at, dy: 0 });
+    const t = b.target;
+    glows.push({ id: t.id, space: "atrium", shape: "frame", pos: t.pos, size: [t.half[0] * 2, t.half[1] * 2], rot: [0, 0, 0], intensity: 0.9 });
+    labels.push({ id: t.id, space: "atrium", kind: "fact", text: t.node!.label, sub: t.node!.sub ?? undefined, pos: t.pos, dy: 0 });
   }
   for (const t of readout.tags) {
     labels.push({ id: t.target.id, space: "atrium", kind: "tag", text: t.target.node!.label, pos: t.target.pos, dy: 0, near: 9 });
@@ -143,22 +149,21 @@ export function buildModel(graph: TitleGraph, phone: boolean): ConstructModel {
           const ped = ex.pedestals.find((p) => p.id === t.id)!;
           const floorY = room.origin[1];
           images.push({ id: t.id, space: s, mode: "holo", url: imageOf(n), pos: t.pos, size: [t.half[0] * 2, t.half[1] * 2], lit: 0.22, facing: "camera" });
-          // The pedestal: a ring of light on the floor and its top plate.
-          glows.push({ id: t.id, space: s, shape: "ring", pos: [t.pos[0], floorY + 0.02, t.pos[2]], size: [1.3, 1.3], rot: [-Math.PI / 2, 0, 0], value: 0.06, intensity: 0.9 });
-          if (ped.top > 0.3) glows.push({ id: t.id, space: s, shape: "ring", pos: [t.pos[0], floorY + ped.top, t.pos[2]], size: [0.9, 0.9], rot: [-Math.PI / 2, 0, 0], value: 0.5, intensity: 0.45 });
+          // The pedestal: one plate of light under each figure (a main's stands raised).
+          const base = floorY + Math.max(0.02, ped.top);
+          glows.push({ id: t.id, space: s, shape: "ring", pos: [t.pos[0], base, t.pos[2]], size: ped.main ? [1.3, 1.3] : [1, 1], rot: [-Math.PI / 2, 0, 0], value: 0.06, intensity: ped.main ? 0.9 : 0.6 });
           lbl("node", t.half[1] + 0.2, ped.main ? {} : { near: phone ? 12 : 9 });
           break;
         }
         case "relay": {
           images.push({ id: t.id, space: s, mode: "panel", url: imageOf(n), pos: t.pos, size: [0.7, 1.05], lit: 0.85, facing: "camera" });
-          glows.push({ id: t.id, space: s, shape: "ring", pos: [t.pos[0], t.pos[1] - 0.95, t.pos[2]], size: [0.5, 0.5], rot: [0, 0, 0], value: 0.12, intensity: 1, spin: 1.4 });
           lbl("node", 0.75);
           break;
         }
         case "source": {
           glows.push({ id: t.id, space: s, shape: "frame", pos: t.pos, size: SLAB, rot: [0, -Math.atan2(t.pos[0] - room.origin[0], 9) * 0.4, 0], intensity: n.weight >= 0.7 ? 1 : 0.55 });
           images.push({ id: `${t.id}#chip`, space: s, mode: "panel", url: imageOf(n), pos: [t.pos[0] - SLAB[0] / 2 + 0.2, t.pos[1], t.pos[2] + 0.02], size: [0.26, 0.36], lit: n.weight >= 0.7 ? 1 : 0.6, facing: "front" });
-          lbl("slab", 0, { near: phone ? 14 : 12 });
+          lbl("slab", 0, { near: phone ? 14 : 18 });
           break;
         }
         case "rail": {
@@ -181,27 +186,23 @@ export function buildModel(graph: TitleGraph, phone: boolean): ConstructModel {
     // Per-room fixtures.
     if (ex.kind === "relay") {
       for (const a of ex.anchors) images.push({ id: a.id, space: s, mode: "holo", url: imageOf(a.node), pos: a.pos, size: [0.5, 0.75], lit: 0.25, facing: "camera" });
-      for (const r of ex.rings) {
-        glows.push({ id: null, space: s, shape: "ring", pos: [r.center[0], room.origin[1] + 0.02, r.center[2]], size: [r.radius * 2, r.radius * 2], rot: [-Math.PI / 2, 0, 0], value: 0.006, intensity: 0.5 });
+      // One row per language: a line of light on the floor under it, named at its left end (phones:
+      // over its first voice, where the narrow view starts).
+      for (const r of ex.rows) {
+        glows.push({ id: null, space: s, shape: "bar", pos: [(r.from + r.to) / 2, room.origin[1] + 0.03, r.z], size: [r.to - r.from, 0.05], rot: [-Math.PI / 2, 0, 0], intensity: 0.45 });
         const set = glyphSetFor(r.language);
-        labels.push({ id: `ring:${r.language}`, space: s, kind: "caption", text: r.language, sub: setName(set), pos: [r.center[0], room.origin[1] + 0.3, r.center[2] + r.radius + 0.5], dy: 0 });
+        labels.push({ id: `row:${r.language}`, space: s, kind: "caption", text: r.language, sub: setName(set), pos: phone ? [r.from + 0.9, r.y + 1.05, r.z] : [r.from - 0.2, r.y - 0.4, r.z], dy: 0 });
       }
       for (const st of ex.streams) streams.push({ from: st.from, to: st.to, points: st.points, set: glyphSetFor(st.language), space: s });
     }
     if (ex.kind === "source") {
-      for (const c of ex.columns) if (c.label) labels.push({ id: `col:${c.label}`, space: s, kind: "caption", text: c.label, pos: [c.x, c.top, room.origin[2] - Math.abs(c.x - room.origin[0]) * 0.18], dy: 0 });
+      for (const c of ex.columns) if (c.label) labels.push({ id: `col:${c.label}`, space: s, kind: "caption", text: c.label, pos: [c.x, c.top, c.z], dy: 0 });
     }
     if (ex.kind === "rail") {
       for (const r of ex.rails) glows.push({ id: null, space: s, shape: "bar", pos: [(r.from + r.to) / 2, r.y + 0.03, r.z], size: [r.to - r.from, r.main ? 0.07 : 0.035], rot: [0, 0, 0], intensity: r.main ? 0.9 : 0.5 });
       // This show, lit full height.
       images.push({ id: "show", space: s, mode: "mosaic", url: graph.cover, pos: ex.show.pos, size: [ex.show.half[0] * 2, ex.show.half[1] * 2], lit: 1, facing: "front" });
       labels.push({ id: "show", space: s, kind: "caption", text: "This title", sub: graph.title, pos: ex.show.pos, dy: ex.show.half[1] + 0.3 });
-    }
-    if (ex.kind === "adjacent") {
-      glows.push({ id: null, space: s, shape: "frame", pos: ex.window.center, size: ex.window.size, rot: [0, 0, 0], intensity: 0.5 });
-    }
-    if (ex.kind === "exits") {
-      glows.push({ id: null, space: s, shape: "frame", pos: ex.wall.center, size: ex.wall.size, rot: [0, 0, 0], intensity: 0.25 });
     }
   }
 
@@ -248,12 +249,9 @@ const toward = (t: Target, s: Station): V3 => {
   return [p[0] - t.pos[0], 0, p[2] - t.pos[2]];
 };
 
-export function readoutTargets(model: ConstructModel, time = 0): Target[] {
+export function readoutTargets(model: ConstructModel): Target[] {
   const r = model.readout;
-  return [
-    ...r.genres.map((g) => g.target), ...r.gauges.map((g) => g.target),
-    ...r.blocks.map((b) => ({ ...b.target, pos: blockAt(b, time) })), ...r.tags.map((t) => t.target),
-  ];
+  return [...r.blocks.map((b) => b.target), ...r.gauges.map((g) => g.target), ...r.genres.map((g) => g.target), ...r.tags.map((t) => t.target)];
 }
 
 // The place for a location. `chamber` is the open person's, once their works have loaded.

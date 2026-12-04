@@ -50,4 +50,11 @@ export type ExperienceMeta = {
   // The hint line at the foot of the screen, at the overview and inside a hub; the web's own
   // ("Drag to orbit…") when left out.
   hint?: { overview: string; inside: string };
+  // The experience places the focus panel in its scene itself on every viewport, phones
+  // included (gl/plane-surface.tsx): no side panel and no bottom sheet covering the scene. The
+  // panel's DOM, content and order stay the engine's, and everything on it is in the outline too.
+  diegetic?: boolean;
+  // Controls the experience adds beyond the shared keyboard grammar (PLAN §3.1), listed in the
+  // outline under "Controls" so they're documented where keyboard and screen-reader users look.
+  keys?: { keys: string; does: string }[];
 };

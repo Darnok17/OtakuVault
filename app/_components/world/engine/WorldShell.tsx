@@ -174,8 +174,9 @@ export default function WorldShell({ graph, marks: marksPromise, actions, listHr
         if (r.height) top = Math.max(top, r.bottom - box.top);
       });
       // A panel pinned into the scene (placement "surface") floats with it: it isn't an overlay.
+      // So is one the experience places on every viewport (meta.diegetic): phones get no sheet then.
       const el = world.querySelector<HTMLElement>(".ow-panel:not([data-placement=surface])")
-        ?? (window.matchMedia("(max-width:720px)").matches ? world.querySelector<HTMLElement>(".ow-panel") : null);
+        ?? (window.matchMedia("(max-width:720px)").matches ? world.querySelector<HTMLElement>(".ow-panel:not([data-diegetic])") : null);
       const panel = el?.getBoundingClientRect();
       // A panel spanning most of the width (the phone sheet) sits at the bottom; frame against its
       // peek height, not its expanded one or wherever a drag left it, so the web stays put.
@@ -253,7 +254,7 @@ export default function WorldShell({ graph, marks: marksPromise, actions, listHr
         sound={sound.on} onSound={() => audio.toggle()} volume={sound.volume} onVolume={(v) => audio.setVolume(v)} onSkip={introPlaying ? () => director.skip() : null} />
 
       {hub && (
-        <FocusPanel focusKey={focusKey} panelRef={panelRef} placement={drawing ? meta?.panel : "side"}>
+        <FocusPanel focusKey={focusKey} panelRef={panelRef} placement={drawing ? meta?.panel : "side"} diegetic={drawing && !!meta?.diegetic}>
           {work ? <NodeCard node={work} hub={hub} marks={marks} showId={graph.anilistId} onOpenPerson={null} />
             : node && shownLoc.person != null ? (
               <PersonCard node={node} hub={hub} state={shownPersonState} works={shownWorks} marks={marks} onBack={back} onRetry={() => loadPerson(shownLoc.person!)} />
@@ -278,7 +279,7 @@ export default function WorldShell({ graph, marks: marksPromise, actions, listHr
           reachable={reachable} canBack={!!shownLoc.hub} back={back} />
       )}
 
-      <WorldOutline graph={graph} marks={marks} works={works} here={location} go={go} open={textView}
+      <WorldOutline graph={graph} marks={marks} works={works} here={location} go={go} open={textView} keys={meta?.keys}
         note={webgl === false && (
           <div className="ow-outline-note">
             <p>Your browser can&apos;t draw the 3D web (WebGL is off or unsupported), so here it is as text.</p>

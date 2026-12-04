@@ -1,13 +1,17 @@
 "use client";
 
 import { CatmullRomCurve3, Vector3, type PerspectiveCamera } from "three";
-import { stationPose, type Station, type V3 } from "@/lib/construct-layout";
+import { approachMode, stationPose, zoomPose, type Station, type V3 } from "@/lib/construct-layout";
 
 // The Construct's camera grammar (matrix.md "Interaction grammar"): look and move, not orbit.
 // Each place has a station: a rail the camera dollies along (scroll, pinch, a swipe on phones)
 // while looking at the matching point, and a clamped cone the head turns in (drag, Shift+arrows).
 // Flights between places (the director's timelines) ride a path and hand back to the station
 // when they land.
+//
+// Matrix 1d: "closer" (scroll, pinch, + and −) is one gesture everywhere: where the rail runs
+// toward what you're looking at it dollies along it, anywhere else the camera closes in along its
+// line of sight (zoom, 0..1 of what lib/construct-layout.ts zoomPose allows).
 
 export type Flight = { pos: CatmullRomCurve3; look: CatmullRomCurve3; t: number };
 
@@ -20,6 +24,7 @@ export class Rig {
   station: Station | null = null;
   key = ""; // which place the station belongs to; a new one resets dolly and head
   dolly = 0;
+  zoom = 0;
   yaw = 0;
   pitch = 0;
   flight: Flight | null = null;
@@ -38,7 +43,14 @@ export class Rig {
     this.key = key;
     this.station = s;
     this.dolly = s.dolly;
-    this.yaw = this.pitch = 0;
+    this.yaw = this.pitch = this.zoom = 0;
+  }
+
+  // Move closer (+) or back (−) by `delta` of the way.
+  approach(delta: number) {
+    const s = this.station;
+    if (s && approachMode(s) === "dolly") this.move(delta);
+    else this.zoom = Math.min(1, Math.max(0, this.zoom + delta));
   }
 
   // Where the station puts the camera now (before the head turn).
@@ -46,7 +58,7 @@ export class Rig {
     const s = this.station;
     if (!s) return { pos: out.pos.copy(this.pos), look: out.look.copy(this.look) };
     const p = stationPose(s, this.dolly);
-    out.pos.set(...p.pos);
+    out.pos.set(...(this.zoom > 0 ? zoomPose(p.pos, p.look, this.zoom) : p.pos));
     out.look.set(...p.look);
     return out;
   }

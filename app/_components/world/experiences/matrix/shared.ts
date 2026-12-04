@@ -1,6 +1,7 @@
 "use client";
 
-import { CanvasTexture, Color, LinearMipmapLinearFilter, SRGBColorSpace } from "three";
+import { CanvasTexture, Color, LinearMipmapLinearFilter, Matrix3, SRGBColorSpace } from "three";
+import { TINT_GLSL, tintMatrix, type Mat3 } from "@/lib/construct-color";
 import { loadImage } from "../../engine/assets";
 import type { SceneTheme } from "../../gl/scene-theme";
 
@@ -39,13 +40,20 @@ export type Shared = {
   uRamp: { value: Float32Array };
   uGlyph: { value: Color };
   uHead: { value: Color };
+  // The memory-colour tint (lib/construct-color.ts): pictures keep their real colours under the
+  // phosphor green. The rain, the grid and the chrome don't use it.
+  uTint: { value: Matrix3 };
 };
+
+// The tint as a row-major 3×3 (for the CPU and the DOM filter) and as a shader uniform.
+export const tintOf = (p: Palette): Mat3 => tintMatrix([p.glyph.r, p.glyph.g, p.glyph.b]);
+const toMatrix3 = (m: Mat3) => new Matrix3().set(...m);
 
 export function makeShared(p: Palette): Shared {
   return {
     uTime: { value: 0 }, uBreath: { value: 0 }, uFog: { value: 0.045 },
     uGlyphs: { value: null }, uGrid: { value: 1 }, uRamp: { value: new Float32Array(32) },
-    uGlyph: { value: p.glyph }, uHead: { value: p.head },
+    uGlyph: { value: p.glyph }, uHead: { value: p.head }, uTint: { value: toMatrix3(tintOf(p)) },
   };
 }
 
@@ -73,6 +81,7 @@ float glyphAt(float idx, vec2 uv) {
   return texture2D(uGlyphs, cell).a;
 }
 float rampGlyph(float l) { int k = int(clamp(l, 0.0, 0.999) * 32.0); return uRamp[k]; }
+${TINT_GLSL}
 `;
 
 /* ---------- covers and portraits: one atlas ---------- */

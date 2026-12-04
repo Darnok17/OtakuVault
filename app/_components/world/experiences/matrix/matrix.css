@@ -83,3 +83,17 @@
   background:rgb(from var(--acc-1) r g b / .12);padding:0 3px;
 }
 .ow-world:has(.cx-stage) .ow-spoiler:not(.is-open):hover::before,.ow-world:has(.cx-stage) .ow-spoiler:not(.is-open):focus-visible::before{background:rgb(from var(--acc-1) r g b / .3);}
+
+/* Matrix 1d: the record stands in the world beside the thing it describes on every viewport
+   (meta.diegetic), never a sheet over the scene. It may only be as tall as stays on screen
+   (the experience sets max-height); the rest scrolls inside it, and a vertical swipe on it
+   scrolls the record rather than moving the camera. */
+.ow-world:has(.cx-stage) .ow-panel[data-diegetic]{display:flex;flex-direction:column;touch-action:pan-y;}
+.ow-world:has(.cx-stage) .ow-panel[data-diegetic] .ow-sheet-body{overflow-y:auto;overscroll-behavior:contain;min-height:0;scrollbar-width:thin;scrollbar-color:rgb(from var(--acc-3) r g b / .5) transparent;}
+@media (max-width:720px){
+  .ow-world:has(.cx-stage) .ow-panel[data-diegetic] .ow-card.bp-node{background:rgb(0 10 3 / .86);font-size:14px;}
+}
+/* Pictures in the record keep their own colours under the green memory tint (#cx-tint, the same
+   map the shaders use: lib/construct-color.ts). */
+.ow-world:has(.cx-stage) .ow-panel img{filter:url(#cx-tint);}
+.cx-defs{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;}

@@ -36,16 +36,19 @@ export default function PlaneSurface({ el, place, pxWidth = 360, enabled = true 
   const camera = useThree((s) => s.camera);
   const scratch = useMemo(() => ({ m: new Matrix4(), v: new Vector4() }), []);
 
-  // Hand the element back as it was when this stops placing it.
+  // The element is laid out at the plane's pixel width (so the projection maps it exactly), and
+  // handed back as it was when this stops placing it.
   useEffect(() => {
     if (!el || !enabled) return;
+    el.style.setProperty("width", `${pxWidth}px`);
     return () => {
+      el.style.removeProperty("width");
       el.style.removeProperty("transform");
       el.style.removeProperty("opacity");
       el.style.removeProperty("pointer-events");
       el.removeAttribute("data-placed");
     };
-  }, [el, enabled]);
+  }, [el, enabled, pxWidth]);
 
   useFrame(({ size }) => {
     if (!el || !enabled) return;

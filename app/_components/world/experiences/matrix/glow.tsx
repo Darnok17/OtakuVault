@@ -80,10 +80,11 @@ void main() {
   gl_FragColor = linearToOutputTexel(gl_FragColor);
 }`;
 
-export type GlowLook = { intensity: number; hot: number; value?: number; pos?: [number, number, number] };
+// pos, yaw: where it stands now and its turn round the vertical (a hovered thing lifts and turns).
+export type GlowLook = { intensity: number; hot: number; value?: number; pos?: [number, number, number]; yaw?: number };
 
 export default function Glow({ items, shared, look, time }: {
-  items: GlowItem[]; shared: Shared; look: (item: GlowItem, i: number) => GlowLook; time: () => number;
+  items: GlowItem[]; shared: Shared; look: (item: GlowItem, dt: number, camera: Vector3) => GlowLook; time: () => number;
 }) {
   const mesh = useMemo(() => {
     const n = Math.max(items.length, 1);
@@ -102,16 +103,17 @@ export default function Glow({ items, shared, look, time }: {
   const scratch = useMemo(() => ({ m: new Matrix4(), q: new Quaternion(), e: new Euler(), s: new Vector3(), p: new Vector3(), spin: new Quaternion(), up: new Vector3(0, 1, 0) }), []);
 
   const ref = useRef<InstancedMesh>(null);
-  useFrame(() => {
+  useFrame((frame, delta) => {
     const mesh = ref.current;
     if (!mesh) return;
     const t = time();
     const size = mesh.geometry.getAttribute("iSize") as InstancedBufferAttribute;
     const lk = mesh.geometry.getAttribute("iLook") as InstancedBufferAttribute;
     items.forEach((it, i) => {
-      const l = look(it, i);
+      const l = look(it, Math.min(delta, 0.1), frame.camera.position);
       scratch.q.setFromEuler(scratch.e.set(...it.rot));
       if (it.spin) scratch.q.premultiply(scratch.spin.setFromAxisAngle(scratch.up, t * it.spin));
+      if (l.yaw) scratch.q.premultiply(scratch.spin.setFromAxisAngle(scratch.up, l.yaw));
       scratch.p.set(...(l.pos ?? it.pos));
       mesh.setMatrixAt(i, scratch.m.compose(scratch.p, scratch.q, scratch.s.set(it.size[0], it.size[1], 1)));
       size.setXY(i, it.size[0], it.size[1]);
