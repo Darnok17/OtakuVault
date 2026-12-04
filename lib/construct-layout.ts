@@ -97,17 +97,24 @@ export function atriumLayout(graph: TitleGraph, phone: boolean): Atrium {
     ? { rail: [[0, 3.3, 12.5], [0, doors.length ? doors[doors.length - 1].pos[1] + 0.6 : 3.3, 9]],
       look: [[0, 2.9, 0], [0, doors.length ? doors[doors.length - 1].pos[1] : 2.9, -1.5]], dolly: 0, cone: [0.25, 0.25] }
     : { rail: [[0, 3.1, 16.5], [0, 2.6, 9.5]], look: [[0, 3.4, -2], [0, 3, -2]], dolly: 0, cone: [0.45, 0.22] };
-  const detailsStation = phone ? still([0, 3.2, 13], [0, 3.4, 0]) : still([0, 3.4, 10.5], [0.9, 3.2, 0], [0.5, 0.25]);
+  // Details: the monolith with its readout. Desktop: gauges on its left, the synopsis pane on its
+  // right. Phones: the monolith high in the frame, the pane under it.
+  const detailsStation = phone ? still([0, 3.1, 15.5], [0, 2.1, 0], [0.25, 0.2]) : still([0, 3.3, 11.2], [0.2, 2.9, 0], [0.5, 0.25]);
   return { doors, core, station, detailsStation };
 }
 
 /* ---------- the core's readout (Details) ---------- */
 
+// Matrix 1d: one plain arrangement round the monolith, nothing orbiting and no rings. The stats
+// stand as a row of gauges on its left with the studios (or the publication run) as data blocks
+// above them; the genres are a row of chips along its base; the synopsis pane takes the right;
+// the tags are faint strings behind it, read only up close. On phones the same groups stack
+// under and over the monolith so they fit a narrow screen.
 export type Readout = {
-  genres: { target: Target; y: number; radius: number }[]; // bands circling the monolith
+  genres: { target: Target }[]; // chips in a row along the monolith's base
   gauges: { target: Target; value: number }[]; // vertical gauges; value 0..1 fills them
-  blocks: { target: Target; radius: number; phase: number; y: number }[]; // data blocks that orbit
-  tags: { target: Target }[]; // faint glyph strings farther out
+  blocks: { target: Target }[]; // studios / publication: data blocks in a row
+  tags: { target: Target }[]; // faint glyph strings behind the monolith
   volumes: { count: number; base: V3; unit: "volume" | "ten chapters" } | null; // the print volume stack
 };
 
@@ -128,42 +135,53 @@ export function volumeSlabs(volumes: number | null, chapters: number | null): nu
   return 0;
 }
 
-export function readoutLayout(details: Hub, print: boolean): Readout {
+// Items in a centred row: their x, `step` apart.
+const row = (n: number, step: number, at = 0) => Array.from({ length: n }, (_, i) => at + (i - (n - 1) / 2) * step);
+
+export const GAUGE_H = 2.2;
+export const GAUGE_STEP = 0.74;
+export function readoutLayout(details: Hub, print: boolean, phone = false): Readout {
   const of = (cluster: string) => details.nodes.filter((n) => n.group === cluster);
-  const genres = of("Genres").map((node, i, all) => {
-    const y = MONOLITH.base + 0.5 + ((i + 0.5) / all.length) * (MONOLITH.height - 0.8);
-    const radius = 2.5 + (i % 2) * 0.35;
-    // Each band's label hangs on its front, alternating sides so neighbours don't collide.
-    const a = (i % 2 ? 0.55 : -0.55);
-    return { target: { id: node.id, pos: [Math.sin(a) * radius, y, Math.cos(a) * radius] as V3, half: [0.6, 0.14] as [number, number], node }, y, radius };
-  });
-  const stats = of("Stats");
-  const gauges = stats.map((node, i) => {
-    const a = -1.05 - i * 0.32; // a fan on the left of the monolith
-    const value = gaugeValue(node.label);
-    return { target: { id: node.id, pos: [Math.sin(a) * 3.9, MONOLITH.base + 1.4, Math.cos(a) * 3.9] as V3, half: [0.22, 1.4] as [number, number], node }, value };
-  });
-  const blockNodes = print ? of("Publication") : of("Studios");
-  const blocks = blockNodes.map((node, i) => ({
-    target: { id: node.id, pos: [0, 0, 0] as V3, half: [0.5, 0.22] as [number, number], node },
-    radius: 4.6, phase: 0.9 + (i / Math.max(blockNodes.length, 1)) * 1.6, y: MONOLITH.base + 3.6 - (i % 3) * 0.9,
-  }));
-  const tags = of("Tags").map((node, i) => {
-    const a = -1.4 + (i / Math.max(of("Tags").length - 1, 1)) * 2.8;
-    const r = 6.4 + (i % 3) * 0.7;
-    return { target: { id: node.id, pos: [Math.sin(a) * r, 0.9 + (i % 4) * 1.25, Math.cos(a) * r - 2.5] as V3, half: [0.7, 0.12] as [number, number], node } };
+  const genreNodes = of("Genres"), stats = of("Stats"), blockNodes = print ? of("Publication") : of("Studios"), tagNodes = of("Tags");
+  const base = MONOLITH.base;
+  const fact = (node: WebNode, pos: V3, half: [number, number]): Target => ({ id: node.id, pos, half, node });
+  let genres: Readout["genres"], gauges: Readout["gauges"], blocks: Readout["blocks"];
+  if (phone) {
+    // A narrow screen: the genres run along the base in two short rows, the gauges stand in a
+    // low row in front of them, the blocks crown the monolith.
+    const perRow = 3;
+    genres = genreNodes.map((node, i) => {
+      const r = Math.floor(i / perRow), inRow = Math.min(perRow, genreNodes.length - r * perRow);
+      return { target: fact(node, [row(inRow, 1.25)[i % perRow], base + 0.45 - r * 0.42, 1.6], [0.56, 0.15]) };
+    });
+    const gx = row(stats.length, 0.62);
+    gauges = stats.map((node, i) => ({ target: fact(node, [gx[i], 0.05 + 0.6, 2.6], [0.14, 0.6]), value: gaugeValue(node.label) }));
+    const bx = row(blockNodes.length, 1.15);
+    blocks = blockNodes.map((node, i) => ({ target: fact(node, [bx[i], base + MONOLITH.height + 0.45 + (i % 2) * 0.5, 0.2], [0.52, 0.2]) }));
+  } else {
+    const gx = row(stats.length, GAUGE_STEP, -2.55 - ((stats.length - 1) / 2) * GAUGE_STEP - 0.45);
+    gauges = stats.map((node, i) => ({ target: fact(node, [gx[i], base + GAUGE_H / 2, 0.8], [0.15, GAUGE_H / 2]), value: gaugeValue(node.label) }));
+    const left = gx.length ? (gx[0] + gx[gx.length - 1]) / 2 : -4;
+    // The data blocks over the gauges, three to a row (a long row would run off the screen).
+    blocks = blockNodes.map((node, i) => {
+      const r = Math.floor(i / 3), inRow = Math.min(3, blockNodes.length - r * 3);
+      return { target: fact(node, [row(inRow, 1.25, left)[i % 3], base + GAUGE_H + 0.95 + r * 0.55, 0.8], [0.55, 0.22]) };
+    });
+    genres = row(genreNodes.length, 1.3).map((x, i) => ({ target: fact(genreNodes[i], [x, 0.32, 2.3], [0.58, 0.15]) }));
+  }
+  // Tags: faint strings on an arc behind the monolith, labelled only up close.
+  const tags = tagNodes.map((node, i) => {
+    const a = (tagNodes.length === 1 ? 0 : -1 + (i / (tagNodes.length - 1)) * 2) * (phone ? 0.9 : 1.15);
+    const r = 3.6 + (i % 2) * 0.6;
+    return { target: fact(node, [Math.sin(a) * r, 1.1 + (i % 4) * 1.05, -Math.cos(a) * r * 0.8 - 0.8], [0.7, 0.12]) };
   });
   // Print: a column of slabs beside the monolith, one per volume (or ten chapters).
   const count = (sub: string) => Number(details.nodes.find((n) => n.sub === sub)?.label.replace(/,/g, "").match(/\d+/)?.[0] ?? 0) || null;
   const slabs = print ? volumeSlabs(count("Volumes"), count("Chapters")) : 0;
-  const volumes = slabs ? { count: slabs, base: [2.9, MONOLITH.base, 0.6] as V3, unit: count("Volumes") ? "volume" as const : "ten chapters" as const } : null;
+  const volumes = slabs
+    ? { count: slabs, base: (phone ? [MONOLITH.width / 2 + 0.55, base, 0.4] : [-MONOLITH.width / 2 - 0.65, base, 0.4]) as V3, unit: count("Volumes") ? "volume" as const : "ten chapters" as const }
+    : null;
   return { genres, gauges, blocks, tags, volumes };
-}
-
-// An orbiting data block's position at time t (seconds).
-export function blockAt(b: Readout["blocks"][number], t: number): V3 {
-  const a = b.phase + t * 0.06;
-  return [Math.sin(a) * b.radius, b.y, Math.cos(a) * b.radius];
 }
 
 /* ---------- rooms ---------- */
@@ -186,15 +204,20 @@ export type Room = {
 export type Stream = { from: string; to: string; points: V3[]; language: string };
 export type RoomExtras =
   | { kind: "hall"; pedestals: { id: string; main: boolean; top: number }[] }
-  | { kind: "relay"; rings: { language: string; radius: number; center: V3 }[]; streams: Stream[]; anchors: Target[] }
-  | { kind: "source"; columns: { label: string; x: number; top: number }[] } // x, top: world
+  // The Relay: one row per language behind the row of the characters they voice.
+  | { kind: "relay"; rows: { language: string; z: number; y: number; from: number; to: number }[]; streams: Stream[]; anchors: Target[] }
+  | { kind: "source"; columns: { label: string; x: number; top: number; z: number }[] } // one caption per staff group; x, top, z: world
   | { kind: "rail"; rails: { y: number; from: number; to: number; z: number; main: boolean }[]; show: Target }
-  | { kind: "adjacent"; window: { center: V3; size: [number, number] } }
-  | { kind: "exits"; wall: { center: V3; size: [number, number] } };
+  | { kind: "adjacent" }
+  | { kind: "exits" };
 
-// The room's place: far beyond and below its doorway (desktop), or under the shaft (phones).
+// The room's place: far beyond and below its doorway (desktop), or under the shaft (phones,
+// each floor's room well off to the side of the others', so no room shows through another).
 export function roomOrigin(door: Door, phone: boolean): V3 {
-  if (phone) return [0, door.pos[1] - 40, -60];
+  if (phone) {
+    const floor = Math.round(-(door.pos[1] - DOOR_SIZE[1] / 2) / FLOOR_GAP); // 1, 2, 3…
+    return [(floor - 1) * 160 - 400, door.pos[1] - 40, -60];
+  }
   // Out past the door and down, fanned wider than the doors so neighbouring rooms stand apart.
   const a = Math.atan2(door.pos[0], -(door.pos[2] - 2)) * 1.5;
   return [Math.sin(a) * 80, -30, -Math.cos(a) * 80];
@@ -202,15 +225,23 @@ export function roomOrigin(door: Door, phone: boolean): V3 {
 
 const shift = (o: V3, ts: Target[]): Target[] => ts.map((t) => ({ ...t, pos: add(o, t.pos) }));
 
-// Characters: the Memory Hall. Mains on raised pedestals in a semicircle facing the camera,
-// supporting characters in receding rows of smaller pedestals behind; on phones one carousel.
+// A horizontal rail across a row of things from x0 to x1 that a camera `halfView` wide (at the
+// things' depth) frames: it stops `halfView` in from either end, or stays central on a short row.
+function sweep(x0: number, x1: number, halfView: number): [number, number] {
+  const a = x0 + halfView, b = x1 - halfView;
+  return a <= b ? [a, b] : [(x0 + x1) / 2, (x0 + x1) / 2];
+}
+
+// Characters: the Memory Hall. The mains stand in a raised arc in front, large; the supporting
+// cast in stepped tiers behind them, smaller (an amphitheatre: every row sees over the one in
+// front). On phones, one carousel, mains first.
 export function hallLayout(hub: Hub, phone: boolean) {
   const mains = hub.nodes.filter((n) => n.group === "main");
   const rest = hub.nodes.filter((n) => n.group !== "main");
   const targets: Target[] = [];
   const pedestals: { id: string; main: boolean; top: number }[] = [];
   if (phone) {
-    hub.nodes.forEach((node, i) => {
+    [...mains, ...rest].forEach((node, i) => {
       const main = node.group === "main";
       const top = main ? 0.55 : 0.25;
       const h = main ? 1.5 : 1.15;
@@ -220,102 +251,117 @@ export function hallLayout(hub: Hub, phone: boolean) {
     const last = Math.max(0, hub.nodes.length - 1) * 1.9;
     return { targets, pedestals, station: { rail: [[0, 1.7, 5.2], [last, 1.7, 5.2]], look: [[0, 1.2, 0], [last, 1.2, 0]], dolly: 0, cone: [0.3, 0.2] } as Station };
   }
-  const rm = Math.max(4.2, mains.length * 0.75);
-  const arc = Math.min(Math.PI * 0.85, 0.5 + mains.length * 0.3);
+  const rm = Math.max(3.6, mains.length * 0.85);
+  const arc = Math.min(Math.PI * 0.8, 0.45 + mains.length * 0.28);
   mains.forEach((node, i) => {
     const a = mains.length === 1 ? 0 : -arc / 2 + (arc * i) / (mains.length - 1);
-    const top = 0.6, h = 1.7;
+    const top = 0.7, h = 1.8;
     targets.push({ id: node.id, pos: [Math.sin(a) * rm, top + h / 2, -Math.cos(a) * rm + rm * 0.35], half: [h / 3, h / 2], node });
     pedestals.push({ id: node.id, main: true, top });
   });
-  const perRow = 9;
+  const perRow = 8;
+  const front = mains.length ? -rm * 0.65 - 1.6 : 0;
   rest.forEach((node, i) => {
-    const row = Math.floor(i / perRow), k = i % perRow;
-    const inRow = Math.min(perRow, rest.length - row * perRow);
-    const x = (k - (inRow - 1) / 2) * 1.35 + (row % 2 ? 0.35 : 0);
-    const z = -rm * 0.65 - 2.2 - row * 1.9;
-    const top = 0.25 + row * 0.12, h = 1.15;
-    targets.push({ id: node.id, pos: [x, top + h / 2, z], half: [h / 3, h / 2], node });
+    const r = Math.floor(i / perRow), k = i % perRow;
+    const inRow = Math.min(perRow, rest.length - r * perRow);
+    const x = (k - (inRow - 1) / 2) * 1.3 + (r % 2 ? 0.3 : 0);
+    const top = 0.55 + r * 0.5, h = 1.15;
+    targets.push({ id: node.id, pos: [x, top + h / 2, front - r * 1.5], half: [h / 3, h / 2], node });
     pedestals.push({ id: node.id, main: false, top });
   });
-  const back = rest.length ? -rm * 0.65 - 2.2 - Math.floor((rest.length - 1) / perRow) * 1.9 : -rm;
+  const back = rest.length ? front - Math.floor((rest.length - 1) / perRow) * 1.5 : -rm;
   const station: Station = {
-    rail: [[0, 2.1, rm * 0.35 + 5.8], [0, 2.0, Math.max(back + 6, 1.5)]], look: [[0, 1.3, -rm * 0.4], [0, 1.0, back]], dolly: 0, cone: [0.5, 0.22],
+    rail: [[0, 2.7, rm * 0.35 + 6.4], [0, 2.3, Math.max(back + 5, 1.8)]], look: [[0, 1.5, -rm * 0.45], [0, 1.4, back]], dolly: 0, cone: [0.5, 0.22],
   };
   return { targets, pedestals, station };
 }
 
-// Cast: the Relay. Voice actors in one ring per language around the characters they voice, who
-// stand at the centre; streams arc from each actor to their characters.
-export function relayLayout(hub: Hub) {
+// Cast: the Relay, as a grid you read both ways. The characters stand in the front row as
+// dormant holograms; behind them, one row per language (Japanese nearest), each voice actor
+// standing straight behind the character they voice. Down a column: one character's voices;
+// along a row: one language's cast. The camera slides along the front row.
+export const RELAY_STEP = 1.6;
+export function relayLayout(hub: Hub, phone = false) {
   const actors = hub.nodes.filter((n) => !n.anchor);
   const anchorsIn = hub.nodes.filter((n) => n.anchor);
   const languages = [...new Set(actors.map((a) => a.group ?? "Other"))];
-  const rings = languages.map((language, i) => ({ language, radius: 5.2 + i * 2.6, center: [0, 0, 0] as V3 }));
+  const step = phone ? 1.5 : RELAY_STEP;
+  const anchors: Target[] = anchorsIn.map((node, i) => ({ id: node.id, pos: [i * step, 0.35 + 0.65, 0], half: [0.32, 0.65], node }));
+  const col = new Map(anchors.map((t) => [t.id, t.pos[0]]));
+  const lastX = anchors.length ? anchors[anchors.length - 1].pos[0] : 0;
   const targets: Target[] = [];
-  for (const ring of rings) {
-    const list = actors.filter((a) => (a.group ?? "Other") === ring.language);
-    list.forEach((node, i) => {
-      // Start in front (toward the camera, +z) and go round, so the leads face you.
-      const a = Math.PI / 2 + ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI * 2) / Math.max(list.length, 1);
-      targets.push({ id: node.id, pos: [Math.cos(a) * ring.radius, 1.9, Math.sin(a) * ring.radius], half: [0.45, 0.55], node });
-    });
-  }
-  const anchors: Target[] = anchorsIn.map((node, i) => {
-    // A small sunflower of dormant holograms in the middle.
-    const r = 0.55 * Math.sqrt(i + 0.5), a = i * 2.39996;
-    return { id: node.id, pos: [Math.cos(a) * r * 1.4, 1.1, Math.sin(a) * r * 1.4], half: [0.25, 0.4], node };
+  const rows = languages.map((language, r) => {
+    const z = -2.1 - r * 1.8, y = 1.75 + r * 0.45;
+    const taken: number[] = [];
+    let spill = lastX + step;
+    for (const node of actors.filter((a) => (a.group ?? "Other") === language)) {
+      // Behind their first character; a second voice for the same character in the same
+      // language stands half a step aside; someone with no character here waits at the row's end.
+      const home = node.links?.map((l) => col.get(l)).find((x) => x != null);
+      let x: number;
+      if (home == null) { x = spill; spill += step; }
+      else {
+        x = home;
+        for (let k = 1; taken.some((t) => Math.abs(t - x) < step * 0.45) && k < 12; k++) x = home + Math.ceil(k / 2) * (k % 2 ? 1 : -1) * step * 0.5;
+      }
+      taken.push(x);
+      targets.push({ id: node.id, pos: [x, y, z], half: [0.42, 0.52], node });
+    }
+    const xs = taken.length ? taken : [0];
+    return { language, z, y, from: Math.min(...xs, 0) - 0.9, to: Math.max(...xs, lastX) + 0.9 };
   });
   const at = new Map(anchors.map((t) => [t.id, t.pos]));
   const streams: Stream[] = [];
   for (const t of targets) for (const to of t.node?.links ?? []) {
     const end = at.get(to);
     if (!end) continue;
-    const mid: V3 = [(t.pos[0] + end[0]) / 2, Math.max(t.pos[1], end[1]) + 1.6, (t.pos[2] + end[2]) / 2];
-    streams.push({ from: t.id, to, points: [t.pos, mid, end], language: t.node?.group ?? "Other" });
+    const top: V3 = [end[0], end[1] + 0.75, end[2]];
+    const mid: V3 = [(t.pos[0] + end[0]) / 2, Math.max(t.pos[1], top[1]) + 0.7, (t.pos[2] + end[2]) / 2];
+    streams.push({ from: t.id, to, points: [t.pos, mid, top], language: t.node?.group ?? "Other" });
   }
-  const outer = rings.length ? rings[rings.length - 1].radius : 5;
-  const station: Station = {
-    rail: [[0, 6.5, outer + 8], [0, 3.4, outer * 0.55 + 2]], look: [[0, 0.8, 0], [0, 1.2, -1]], dolly: 0, cone: [0.6, 0.3],
-  };
-  return { targets, anchors, rings, streams, station };
+  const xs = [...anchors, ...targets].map((t) => t.pos[0]);
+  const [x0, x1] = sweep(Math.min(...xs, 0), Math.max(...xs, 0), phone ? 1.4 : 5.2);
+  const cz = phone ? 6.8 : 7.6, cy = phone ? 2.9 : 3.5;
+  const station: Station = { rail: [[x0, cy, cz], [x1, cy, cz]], look: [[x0, 1.3, -2.2], [x1, 1.3, -2.2]], dolly: 0, cone: [0.5, 0.3] };
+  return { targets, anchors, rows, streams, station };
 }
 
-// Staff: the Source. One process column per staff group, a vertical stack of text slabs; key
-// creators sit at eye level. Long groups wrap into more columns of at most PER_COLUMN.
+// Staff: the Source. Each staff group is one block of text slabs (columns of at most six, close
+// together), the groups side by side with clear space between them and their name over each;
+// key people first, so they take the bottom of the first column, at eye level. Print works get
+// Creators, Assistants, Editing and Translation.
 export const SLAB: [number, number] = [1.7, 0.44];
-const PER_COLUMN = 9;
+const PER_COLUMN = 6;
+const SLAB_GAP = 0.16, COL_GAP = 0.14, GROUP_GAP = 1.0;
 export function sourceLayout(hub: Hub, print: boolean, phone: boolean) {
   const order: readonly string[] = print ? PRINT_STAFF_GROUPS : STAFF_GROUPS;
   const groups = order.map((g) => ({ label: g, nodes: hub.nodes.filter((n) => n.group === g) })).filter((g) => g.nodes.length);
-  const cols: { label: string; nodes: WebNode[] }[] = [];
-  for (const g of groups) {
-    for (let i = 0; i < g.nodes.length; i += PER_COLUMN) cols.push({ label: i ? "" : g.label, nodes: g.nodes.slice(i, i + PER_COLUMN) });
-  }
-  const gap = phone ? 2.1 : 2.3;
+  const widths = groups.map((g) => { const c = Math.ceil(g.nodes.length / PER_COLUMN); return c * SLAB[0] + (c - 1) * COL_GAP; });
+  const total = widths.reduce((s, w) => s + w, 0) + Math.max(0, groups.length - 1) * GROUP_GAP;
+  const curve = (x: number) => -x * x * 0.012; // a gentle arc toward the camera
   const targets: Target[] = [];
-  const columns: { label: string; x: number; top: number }[] = [];
-  cols.forEach((c, ci) => {
-    const x = (ci - (cols.length - 1) / 2) * gap;
-    // Key people first in AniList's order already (title-graph sorts them); they take eye level,
-    // the rest stack upward.
-    let top = 0;
-    c.nodes.forEach((node, k) => {
-      const y = EYE - 0.2 + k * (SLAB[1] + 0.16);
-      top = Math.max(top, y);
-      targets.push({ id: node.id, pos: [x, y, -Math.abs(x) * 0.18], half: [SLAB[0] / 2, SLAB[1] / 2], node });
+  const columns: { label: string; x: number; top: number; z: number }[] = [];
+  let left = -total / 2;
+  groups.forEach((g, gi) => {
+    const rows = Math.min(PER_COLUMN, g.nodes.length);
+    g.nodes.forEach((node, k) => {
+      const c = Math.floor(k / rows), r = k % rows;
+      const x = left + c * (SLAB[0] + COL_GAP) + SLAB[0] / 2;
+      targets.push({ id: node.id, pos: [x, EYE - 0.2 + r * (SLAB[1] + SLAB_GAP), curve(x)], half: [SLAB[0] / 2, SLAB[1] / 2], node });
     });
-    columns.push({ label: c.label, x, top: top + 0.6 });
+    const cx = left + widths[gi] / 2;
+    columns.push({ label: g.label, x: cx, top: EYE - 0.2 + (rows - 1) * (SLAB[1] + SLAB_GAP) + 0.62, z: curve(cx) });
+    left += widths[gi] + GROUP_GAP;
   });
-  const span = Math.max(0, (cols.length - 1) / 2) * gap;
+  const span = total / 2;
   const station: Station = phone
-    ? { rail: [[-span, 2.4, 6.5], [span, 2.4, 6.5]], look: [[-span, 2.3, 0], [span, 2.3, 0]], dolly: 0.5, cone: [0.3, 0.35] }
-    : { rail: [[0, 2.6, Math.max(9, span * 1.5 + 4)], [0, 2.2, 5]], look: [[0, 2.3, 0], [0, 2.2, -1]], dolly: 0, cone: [0.55, 0.35] };
+    ? (() => { const [a, b] = sweep(-span, span, 1.3); return { rail: [[a, 2.5, 6.6], [b, 2.5, 6.6]], look: [[a, 2.3, 0], [b, 2.3, 0]], dolly: 0, cone: [0.3, 0.35] } as Station; })()
+    : { rail: [[0, 2.6, Math.max(9, span * 1.25 + 3)], [0, 2.3, 4.6]], look: [[0, 2.4, 0], [0, 2.3, -1]], dolly: 0, cone: [0.55, 0.35] };
   return { targets, columns, station };
 }
 
 // Franchise: the Timeline Rail. Entries in story order (by start date); this show on the main
-// rail at x = 0, prequels and sequels on it, side stories on thinner rails above and below.
+// rail at x = 0, prequels and sequels on it, every side story on one thinner rail below.
 export const RAIL_STEP = 2.3;
 export function railLayout(hub: Hub, graph: TitleGraph) {
   type Item = { node: WebNode | null; start: number | null; spine: boolean };
@@ -325,12 +371,11 @@ export function railLayout(hub: Hub, graph: TitleGraph) {
   const sorted = [...dated, ...items.filter((i) => i.start == null)];
   const showAt = sorted.findIndex((i) => i.node == null);
   const targets: Target[] = [];
-  let side = 0;
   let show: Target = { id: "show", pos: [0, 1.2, 0], half: [0.65, 0.95], node: null };
   const lanes = new Map<number, [number, number]>();
   sorted.forEach((it, i) => {
     const x = (i - showAt) * RAIL_STEP;
-    const y = it.spine ? 0 : (side++ % 2 ? -2.2 : 2.2);
+    const y = it.spine ? 0 : -2.3;
     const span = lanes.get(y) ?? [x, x];
     lanes.set(y, [Math.min(span[0], x), Math.max(span[1], x)]);
     const half: [number, number] = it.node ? [0.45, 0.68] : [0.65, 0.95];
@@ -341,35 +386,89 @@ export function railLayout(hub: Hub, graph: TitleGraph) {
   const xs = sorted.map((_, i) => (i - showAt) * RAIL_STEP);
   const lo = Math.min(...xs, 0), hi = Math.max(...xs, 0);
   const dolly = hi - lo > 0 ? (0 - lo) / (hi - lo) : 0;
-  const station: Station = { rail: [[lo, 1.5, 9.6], [hi, 1.5, 9.6]], look: [[lo, 1.0, 0], [hi, 1.0, 0]], dolly, cone: [0.5, 0.35] };
+  const station: Station = { rail: [[lo, 1.2, 9.6], [hi, 1.2, 9.6]], look: [[lo, 0.4, 0], [hi, 0.4, 0]], dolly, cone: [0.5, 0.35] };
   return { targets, show, rails, station };
 }
 
-// Similar: Adjacent Constructs, other monoliths on the horizon beyond a wide window. Distance is
-// the rank: the top recommendations are close enough to read.
-export function adjacentLayout(hub: Hub) {
-  const targets: Target[] = hub.nodes.map((node, i) => {
-    const d = 5.5 + i * 1.7;
-    const x = (i % 2 ? 1 : -1) * (1.2 + ((i * 0.618) % 1) * (2.5 + i * 0.55));
-    const h = 2.4;
-    return { id: node.id, pos: [i === 0 ? 0 : x, h / 2 + 0.2, -d], half: [h / 3, h / 2], node };
+// Similar: Adjacent Constructs. Distance is the rank, in tiers: the top recommendation alone and
+// largest in front, then a tier of three, then four, five… each a step farther back and a step
+// higher (so every tier shows over the one in front), evenly spaced so no two names collide.
+export function adjacentTiers(n: number, phone = false): number[] {
+  const sizes: number[] = [];
+  let left = n;
+  for (let r = 0; left > 0; r++) {
+    // Desktop: 1, 2, 3, 4…, so no tier has a cover straight behind the one in front of it.
+    const want = r === 0 ? 1 : phone ? 2 + Math.floor(r / 2) : r + 1;
+    sizes.push(Math.min(want, left));
+    left -= want;
+  }
+  return sizes;
+}
+export function adjacentLayout(hub: Hub, phone = false) {
+  const tiers = adjacentTiers(hub.nodes.length, phone);
+  const targets: Target[] = [];
+  let i = 0;
+  tiers.forEach((count, r) => {
+    const h = 2.4 * Math.max(0.55, 1 - r * 0.11);
+    const step = (phone ? 1.55 : 2.15) + r * 0.2;
+    const xs = row(count, step);
+    for (let k = 0; k < count; k++, i++) {
+      targets.push({ id: hub.nodes[i].id, pos: [xs[k], 0.15 + r * (phone ? 0.55 : 0.85) + h / 2, -4.4 - r * 2.8], half: [h / 3, h / 2], node: hub.nodes[i] });
+    }
   });
-  const station: Station = { rail: [[0, 1.9, 5.5], [0, 1.8, 0.5]], look: [[0, 1.5, -10], [0, 1.5, -12]], dolly: 0, cone: [0.6, 0.2] };
-  return { targets, window: { center: [0, 2.4, -2.5] as V3, size: [14, 4.2] as [number, number] }, station };
+  const station: Station = phone
+    ? { rail: [[0, 2.3, 7.5], [0, 2.1, 0.5]], look: [[0, 1.9, -7], [0, 1.9, -9]], dolly: 0, cone: [0.4, 0.2] }
+    : { rail: [[0, 3.1, 5.6], [0, 2.6, -0.5]], look: [[0, 2.3, -8], [0, 2.3, -10]], dolly: 0, cone: [0.6, 0.2] };
+  return { targets, tiers, station };
 }
 
-// Watch / Read: Exit Nodes, luminous ports in a wall, Trailer first.
+// Watch / Read: Exit Nodes, luminous ports grouped by where they lead: the trailer, then the
+// places to watch (or read), then the official channels, then the catalogues, each group its
+// own block with space between.
+export type LinkKind = "trailer" | "stream" | "official" | "catalogue";
+export const LINK_KINDS: LinkKind[] = ["trailer", "stream", "official", "catalogue"];
+export function linkKind(site: string): LinkKind {
+  if (/^trailer$/i.test(site)) return "trailer";
+  if (/anilist|myanimelist|\bmal\b|kitsu|anidb|anime-planet|mangaupdates|baka-updates|wikipedia|animenewsnetwork|\bann\b|livechart|mangadex|novelupdates/i.test(site)) return "catalogue";
+  if (/official|twitter|\bx\b|tiktok|youtube|instagram|facebook|weibo|line\b|discord|bluesky|threads/i.test(site)) return "official";
+  return "stream";
+}
 export function exitsLayout(hub: Hub, phone: boolean) {
-  const per = phone ? 3 : 6;
-  const rows = Math.ceil(hub.nodes.length / per);
-  const targets: Target[] = hub.nodes.map((node, i) => {
-    const row = Math.floor(i / per), k = i % per;
-    const inRow = Math.min(per, hub.nodes.length - row * per);
-    return { id: node.id, pos: [(k - (inRow - 1) / 2) * 1.9, 2.9 - row * 1.5 + (rows > 2 ? (rows - 2) * 0.75 : 0), -4], half: [0.6, 0.55], node };
+  const groups = LINK_KINDS.map((k) => hub.nodes.filter((n) => linkKind(n.label) === k)).filter((g) => g.length);
+  const targets: Target[] = [];
+  const P = 1.6, G = 1.1; // between ports, and extra between groups
+  if (phone) {
+    // Groups one under another, three ports to a row.
+    let y = 0;
+    for (const g of groups) {
+      for (let i = 0; i < g.length; i += 3) {
+        const line = g.slice(i, i + 3), xs = row(line.length, P * 0.95);
+        line.forEach((node, k) => targets.push({ id: node.id, pos: [xs[k], y, -4], half: [0.55, 0.5], node }));
+        y -= 1.45;
+      }
+      y -= G * 0.55;
+    }
+    const top = 2.9, shiftY = top - 0;
+    for (const t of targets) t.pos = [t.pos[0], t.pos[1] + shiftY, t.pos[2]];
+    const bottom = Math.min(...targets.map((t) => t.pos[1]), top);
+    const mid = (top + bottom) / 2;
+    const station: Station = { rail: [[0, mid, 6.5 + (top - bottom) * 0.35], [0, mid, 3]], look: [[0, mid, -4], [0, mid, -4]], dolly: 0, cone: [0.4, 0.3] };
+    return { targets, station };
+  }
+  // Desktop: groups side by side, each a block of columns three ports tall.
+  const widths = groups.map((g) => Math.ceil(g.length / 3));
+  const total = widths.reduce((s, w) => s + w, 0) * P + Math.max(0, groups.length - 1) * G - P;
+  let x = -total / 2;
+  groups.forEach((g, gi) => {
+    const rows = Math.min(3, g.length);
+    g.forEach((node, k) => {
+      const c = Math.floor(k / rows), r = k % rows;
+      targets.push({ id: node.id, pos: [x + c * P, 3.4 - r * 1.45 - (3 - rows) * 0.72, -4], half: [0.55, 0.5], node });
+    });
+    x += widths[gi] * P + G;
   });
-  const width = Math.max(8, Math.min(per, hub.nodes.length) * 1.9 + 2);
-  const station: Station = { rail: [[0, 2.2, phone ? 8 : 6.5], [0, 2.1, 2.5]], look: [[0, 2.2, -4], [0, 2.2, -4]], dolly: 0, cone: [0.45, 0.3] };
-  return { targets, wall: { center: [0, 2.6, -4.2] as V3, size: [width, Math.max(4.5, rows * 1.5 + 2)] as [number, number] }, station };
+  const station: Station = { rail: [[0, 2.3, Math.max(6.5, total * 0.62 + 2)], [0, 2.2, 2.5]], look: [[0, 2.0, -4], [0, 2.0, -4]], dolly: 0, cone: [0.45, 0.3] };
+  return { targets, station };
 }
 
 export function roomLayout(graph: TitleGraph, hub: Hub, door: Door, phone: boolean): Room {
@@ -384,17 +483,17 @@ export function roomLayout(graph: TitleGraph, hub: Hub, door: Door, phone: boole
       return { hub: hub.id, kind, origin, station: st(l.station), targets: shift(origin, l.targets), extras: { kind, pedestals: l.pedestals } };
     }
     case "relay": {
-      const l = relayLayout(hub);
+      const l = relayLayout(hub, phone);
       return {
         hub: hub.id, kind, origin, station: st(l.station), targets: shift(origin, l.targets),
-        extras: { kind, rings: l.rings.map((r) => ({ ...r, center: o3(r.center) })), anchors: shift(origin, l.anchors),
-          streams: l.streams.map((s) => ({ ...s, points: s.points.map(o3) })) },
+        extras: { kind, rows: l.rows.map((r) => ({ ...r, z: r.z + origin[2], y: r.y + origin[1], from: r.from + origin[0], to: r.to + origin[0] })),
+          anchors: shift(origin, l.anchors), streams: l.streams.map((s) => ({ ...s, points: s.points.map(o3) })) },
       };
     }
     case "source": {
       const l = sourceLayout(hub, print, phone);
       return { hub: hub.id, kind, origin, station: st(l.station), targets: shift(origin, l.targets),
-        extras: { kind, columns: l.columns.map((c) => ({ ...c, x: c.x + origin[0], top: c.top + origin[1] })) } };
+        extras: { kind, columns: l.columns.map((c) => ({ ...c, x: c.x + origin[0], top: c.top + origin[1], z: c.z + origin[2] })) } };
     }
     case "rail": {
       const l = railLayout(hub, graph);
@@ -404,12 +503,12 @@ export function roomLayout(graph: TitleGraph, hub: Hub, door: Door, phone: boole
       };
     }
     case "adjacent": {
-      const l = adjacentLayout(hub);
-      return { hub: hub.id, kind, origin, station: st(l.station), targets: shift(origin, l.targets), extras: { kind, window: { ...l.window, center: o3(l.window.center) } } };
+      const l = adjacentLayout(hub, phone);
+      return { hub: hub.id, kind, origin, station: st(l.station), targets: shift(origin, l.targets), extras: { kind } };
     }
     case "exits": {
       const l = exitsLayout(hub, phone);
-      return { hub: hub.id, kind, origin, station: st(l.station), targets: shift(origin, l.targets), extras: { kind, wall: { ...l.wall, center: o3(l.wall.center) } } };
+      return { hub: hub.id, kind, origin, station: st(l.station), targets: shift(origin, l.targets), extras: { kind } };
     }
   }
 }
@@ -512,4 +611,119 @@ export function snapStop(stops: number[], dolly: number, velocity = 0): number {
   const order = stops.map((v, i) => [v, i] as const).sort((x, y) => x[0] - y[0]);
   if (velocity > 0) return (order.find(([v]) => v > dolly + 1e-3) ?? order[order.length - 1])[1];
   return ([...order].reverse().find(([v]) => v < dolly - 1e-3) ?? order[0])[1];
+}
+
+/* ---------- the record pane, in the world beside what it describes ---------- */
+
+// Matrix 1d: the record (the engine's focus panel) is a pane standing in the world next to the
+// thing it describes, placed once from the place's resting camera and then fixed there, so it
+// turns, nears and recedes with the world like anything else in it (never pinned to the screen).
+// Desktop: on the target's right, its top level with the target's, clear of the HUD. Phones:
+// under the target, a little nearer the camera, as wide as the screen allows and readable at
+// 1:1. With no target (a room's own record), it stands at the left (desktop) or low in front
+// (phones).
+//
+// pos: the pane's top centre; right, up: its axes (unit); width: in world units, so that at rest
+// it shows `px` pixels wide; maxHeight: the pixels it may take and still end on screen at rest.
+export type PanePose = { pos: V3; right: V3; up: V3; width: number; maxHeight: number };
+
+const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot3 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const scale3 = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
+const norm3 = (a: V3): V3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const cross3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+// The resting camera's frame: forward, right, up.
+export function cameraBasis(eye: V3, look: V3): { f: V3; r: V3; u: V3 } {
+  const f = norm3(sub3(look, eye));
+  const r = norm3(cross3(f, [0, 1, 0]));
+  return { f, r, u: cross3(r, f) };
+}
+
+export const PANE_TILT = (12 * Math.PI) / 180;
+export function panePose(o: {
+  eye: V3; look: V3; fov: number; aspect: number; viewH: number;
+  target: { pos: V3; half: [number, number] } | null;
+  px: number; phone: boolean;
+  top?: number; // the highest the pane's top may stand, in NDC y (under the HUD)
+}): PanePose {
+  const { f, r, u } = cameraBasis(o.eye, o.look);
+  const tanV = Math.tan((o.fov * Math.PI) / 360), tanH = tanV * o.aspect;
+  const top = o.top ?? (o.phone ? 0.55 : 0.62);
+  const t = o.target;
+  const c = t ? sub3(t.pos, o.eye) : scale3(f, Math.hypot(...sub3(o.look, o.eye)));
+  const z = Math.max(0.5, dot3(c, f)), x = dot3(c, r), y = dot3(c, u);
+  let depth: number, cx: number, topY: number;
+  const maxNdcBottom = -0.95;
+  let width: number;
+  if (o.phone) {
+    depth = t ? z * 0.62 : z * 0.7;
+    width = (o.px * 2 * depth * tanV) / o.viewH;
+    // Under the target's projected foot, never above the middle of the screen.
+    // A room's own record (no target) keeps low, under the room's lowest row of things.
+    const foot = t ? (y - t.half[1]) / (z * tanV) - 0.05 : -0.6;
+    const topNdc = Math.min(foot, top, 0.05);
+    cx = 0;
+    topY = topNdc * depth * tanV;
+  } else {
+    depth = z;
+    const k = (2 * depth * tanV) / o.viewH;
+    width = o.px * k;
+    const edge = depth * tanH * 0.96;
+    // A room's own record (no target) stands at the left, under the HUD's title: the rooms are
+    // centred, and their right is where the records of the things in them go.
+    let left = t ? x + t.half[0] + 28 * k : -edge + 8 * k;
+    if (left + width > edge) left = Math.max(t ? x - width / 2 : -edge, edge - width);
+    cx = left + width / 2;
+    const want = t ? y + t.half[1] : top * depth * tanV;
+    topY = Math.min(want, top * depth * tanV);
+  }
+  const topNdc = topY / (depth * tanV);
+  const maxHeight = Math.max(80, ((topNdc - maxNdcBottom) / 2) * o.viewH);
+  const pos: V3 = add(o.eye, add(scale3(f, depth), add(scale3(r, cx), scale3(u, topY))));
+  // Tilted toward the camera: on desktop its outer edge turns in (about the up axis); on phones
+  // its top leans back a little, like a console under the hologram.
+  let right = r, up = u;
+  if (o.phone) {
+    const b = PANE_TILT * 0.7;
+    up = norm3(add(scale3(u, Math.cos(b)), scale3(f, Math.sin(b))));
+  } else {
+    const side = cx < 0 ? -1 : 1; // the outer edge turns in, whichever side it stands on
+    right = norm3(add(scale3(r, Math.cos(PANE_TILT)), scale3(f, -side * Math.sin(PANE_TILT))));
+  }
+  return { pos, right, up, width, maxHeight };
+}
+
+/* ---------- moving closer: scroll, pinch and the zoom keys ---------- */
+
+// What "closer" means at a station: a rail that runs toward what you're looking at is the way in
+// (dolly along it); anywhere else (a fixed point, or a rail that runs sideways along a row) the
+// camera closes in along its line of sight (zoom).
+export function approachMode(s: Station): "dolly" | "zoom" {
+  const d = sub3(s.rail[1], s.rail[0]);
+  const len = Math.hypot(...d);
+  if (len < 0.5) return "zoom";
+  const f = norm3(sub3(s.look[0], s.rail[0]));
+  return Math.abs(dot3(d, f)) / len > 0.6 ? "dolly" : "zoom";
+}
+
+// Zoom closes in by at most ZOOM_MAX of the way to the look point, and never nearer than NEAREST.
+export const ZOOM_MAX = 0.6;
+export const NEAREST = 1.4;
+export function zoomPose(pos: V3, look: V3, zoom: number): V3 {
+  const d = Math.hypot(...sub3(look, pos));
+  const most = d > NEAREST ? Math.min(ZOOM_MAX, 1 - NEAREST / d) : 0;
+  return lerp3(pos, look, clamp(zoom, 0, 1) * most);
+}
+
+/* ---------- lateral moves: a glide through the space ---------- */
+
+// Between two things in the same room the camera doesn't slide straight across: it glides back a
+// little toward the room's own viewpoint and up, through the space, and in again. One waypoint;
+// none for a short hop.
+export function lateralVia(from: V3, to: V3, room: V3): V3[] {
+  if (Math.hypot(...sub3(to, from)) < 1.2) return [];
+  const mid = lerp3(from, to, 0.5);
+  const back = lerp3(mid, room, 0.3);
+  return [[back[0], back[1] + 0.35, back[2]]];
 }
